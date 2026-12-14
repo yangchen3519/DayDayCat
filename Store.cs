@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -35,6 +36,7 @@ namespace DayDayUP
 
     public class Planner
     {
+        public string CatBreed = "Calico";
         public string Anchor = Key(DateTime.Today);
         public bool Pinned;
         public double? Left, Top;
@@ -120,6 +122,15 @@ namespace DayDayUP
                     counts[Day(edit.Value.Date).Month - 1]++;
             }
             return counts;
+        }
+
+        public const int ReminderMinutes = 10;
+
+        public List<Appointment> DueSoon(DateTime now)
+        {
+            double minute = now.TimeOfDay.TotalMinutes;
+            return On(now).Where(item => item.End > minute && item.End <= minute + ReminderMinutes &&
+                !Completed.Contains(item.Id)).OrderBy(item => item.End).ToList();
         }
 
         public void Delete(Appointment item)

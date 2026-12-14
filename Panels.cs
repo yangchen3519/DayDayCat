@@ -220,6 +220,7 @@ namespace DayDayUP
                 selected = date;
                 if (view != 1) view = 0;
                 DrawCalendar(from);
+                CheckDeadlines();
             }, White, Blue);
             if (isNew) Actions(main, TextButton("取消", ClosePage), save);
             else
@@ -230,6 +231,7 @@ namespace DayDayUP
                     Save();
                     ClosePage();
                     DrawCalendar();
+                    CheckDeadlines();
                 }, "#B6404F", "#FFF1F3"), TextButton(data.Completed.Contains(item.Id) ? "撤销完成" : "标记完成",
                     () => { ClosePage(); ToggleDone(item); }), save);
             }
@@ -239,7 +241,52 @@ namespace DayDayUP
         void Settings()
         {
             var main = OpenPage("设置", "settings");
-            main.Children.Add(Headline("OpenAI"));
+            var pets = Row(-1, 0, 0, 0);
+            Add(pets, Label("桌面小猫", 15, Ink, true));
+            Add(pets, TextButton("玩逗猫棒", PlayWand), 1);
+            var ball = TextButton("扑球", PlayBall);
+            ball.Margin = new Thickness(6, 0, 0, 0);
+            Add(pets, ball, 2);
+            var tap = TextButton("试试敲碗", PreviewKnock);
+            tap.Margin = new Thickness(6, 0, 0, 0);
+            Add(pets, tap, 3);
+            main.Children.Add(pets);
+            var choices = new UniformGrid { Columns = 3, Margin = new Thickness(-3, 6, -3, 3) };
+            main.Children.Add(choices);
+            string breed = activeBreed;
+            Action select = () => {
+                foreach (Button button in choices.Children)
+                {
+                    bool selectedCat = (string)button.Tag == breed;
+                    button.Background = Paint(selectedCat ? Pale : Quiet);
+                    ((Border)button.Content).BorderBrush = selectedCat ? Paint(Blue) : Brushes.Transparent;
+                }
+                ShowBreed(breed);
+            };
+            foreach (var id in Breeds)
+            {
+                var content = Horizontal();
+                var preview = new Image { Source = Portrait(id), Width = 43, Height = 46 };
+                RenderOptions.SetBitmapScalingMode(preview, BitmapScalingMode.HighQuality);
+                content.Children.Add(preview);
+                var name = Label(BreedName(id), 12, Ink, true);
+                name.HorizontalAlignment = HorizontalAlignment.Center;
+                content.Children.Add(name);
+                var card = new Border { Child = content, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(1, 4, 1, 4) };
+                content.HorizontalAlignment = HorizontalAlignment.Center;
+                var choice = Clickable(card, () => { breed = id; select(); });
+                choice.Tag = id;
+                choice.Margin = new Thickness(3);
+                choice.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                choices.Children.Add(choice);
+            }
+            select();
+            leaving = () => ShowBreed(data.CatBreed);
+            main.Children.Add(Paragraph("右键摸摸，中键玩逗猫棒。未完成的日程结束前 " + Planner.ReminderMinutes +
+                " 分钟，小猫会敲碗提醒。当天打勾领猫粮，点食碗投喂。", 12, Muted));
+
+            Section(main, "OpenAI");
             var status = store.HasSavedKey ? "密钥已加密保存在当前 Windows 账户。" :
                 apiKey.Length > 0 ? "已使用 OPENAI_API_KEY 环境变量。" : "输入密钥以启用联网日报和面试训练。";
             main.Children.Add(Paragraph(keyError ?? status, 12.5, Muted));
@@ -253,7 +300,6 @@ namespace DayDayUP
                 Foreground = Paint(Ink), Margin = new Thickness(0, 17, 0, 8) };
             main.Children.Add(auto);
             main.Children.Add(Paragraph("组件运行时每天检查一次，错过后在下次启动时生成。日报调用联网搜索，训练会发送题目、作答和近期学习要点。调用使用 OpenAI API 额度。", 12.5, Muted));
-            Section(main, "桌面三花", "单击小猫开关日程，拖动换位置，右键摸摸。日程当天打勾就能获得一份猫粮，每项限一次。点击食碗投喂。");
             var buttons = new List<Button>();
             if (store.HasSavedKey) buttons.Add(TextButton("移除密钥", () => {
                 if (Busy()) return;
@@ -278,13 +324,19 @@ namespace DayDayUP
                 catch (Exception) { Notify("密钥加密保存失败。"); return; }
                 data.Model = model.Text.Trim();
                 data.Auto = auto.IsChecked == true;
+                data.CatBreed = breed;
                 if (!Save()) return;
                 ClosePage();
                 newsError = null;
                 DrawNews();
                 Daily();
             }, White, Blue));
-            Actions(main, buttons.ToArray());
+            // Keep Save in reach while the settings scroll on short displays.
+            var layout = (Grid)panel.Child;
+            Rows(layout, 0);
+            var footer = new StackPanel { Margin = new Thickness(4, -6, 9, 0) };
+            Actions(footer, buttons.ToArray());
+            Add(layout, footer, 0, 2);
         }
 
         bool Busy()

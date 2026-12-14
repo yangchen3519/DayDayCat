@@ -225,6 +225,7 @@ namespace DayDayUP
             StartTray();
             StartCat();
             ActivateExisting();
+            CheckDeadlines();
             timer.Interval = TimeSpan.FromSeconds(30);
             timer.Tick += delegate { Tick(); };
             timer.Start();
@@ -259,6 +260,7 @@ namespace DayDayUP
             tray.MouseClick += (o, e) => { if (e.Button == Tray.MouseButtons.Left) Restore(); };
             tray.ContextMenu = new Tray.ContextMenu(new[] {
                 new Tray.MenuItem("显示日程", (o, e) => Restore()),
+                new Tray.MenuItem("玩逗猫棒", (o, e) => PlayWand()),
                 new Tray.MenuItem("设置", (o, e) => { Restore(); Settings(); }),
                 new Tray.MenuItem("退出", (o, e) => Close())
             });
@@ -297,6 +299,7 @@ namespace DayDayUP
                 Daily();
             }
             else if (nowMark != null && IsVisible && !collapsed && panel == null) UpdateLine();
+            CheckDeadlines();
         }
 
         void Daily()

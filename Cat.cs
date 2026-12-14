@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -12,29 +14,22 @@ namespace DayDayUP
     public partial class Widget
     {
         Window cat;
-        Image kitten;
+        CatScene kitten;
         Button bowl;
-        readonly BitmapSource[] poses = new BitmapSource[4];
-        readonly DispatcherTimer poseTimer = new DispatcherTimer();
-        readonly DispatcherTimer blinkTimer = new DispatcherTimer();
+        readonly DispatcherTimer idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
         readonly Random motion = new Random();
-        bool eating;
+        readonly Stopwatch elapsed = new Stopwatch();
+        readonly HashSet<string> reminded = new HashSet<string>();
+        const string CatHint = "单击开关日程 · 拖动移动 · 右键摸摸 · 中键玩逗猫棒";
+        Appointment deadline;
+        bool eating { get { return activity == Activity.Eat; } }
 
         void StartCat()
         {
-            // Half-size atlas still provides over two pixels per displayed DIP.
-            var sheet = LoadBitmap("Kitten.png", 627);
-            var cells = new[] { new Int32Rect(16, 0, 305, 307), new Int32Rect(316, 0, 305, 307),
-                new Int32Rect(20, 308, 309, 319), new Int32Rect(327, 322, 300, 305) };
-            for (int i = 0; i < cells.Length; i++)
-            {
-                poses[i] = new CroppedBitmap(sheet, cells[i]);
-                poses[i].Freeze();
-            }
             var desktop = SystemParameters.WorkArea;
             var container = new Grid();
             cat = new Window {
-                Width = 142, Height = 152, Title = "DayDayUP · 小三花",
+                Width = 142, Height = 152,
                 Left = data.CatLeft ?? desktop.Right - 151, Top = data.CatTop ?? desktop.Bottom - 164,
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
                 ShowInTaskbar = false, ShowActivated = false, Topmost = data.Pinned, ResizeMode = ResizeMode.NoResize,
@@ -47,19 +42,30 @@ namespace DayDayUP
                 cat.Left = desktop.Right - 151;
                 cat.Top = desktop.Bottom - 164;
             }
-            kitten = new Image {
-                Source = poses[0], Width = 126, Height = 127, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top,
-                ToolTip = "单击开关日程 · 拖动移动 · 右键摸摸", RenderTransformOrigin = new Point(.5, .96),
-                RenderTransform = new ScaleTransform(1, 1)
+            var props = LoadBitmap("Toys.png", 256);
+            kitten = new CatScene {
+                Width = 142, Height = 126, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top,
+                ToolTip = CatHint, PaintScene = DrawScene, ClipToBounds = true,
+                Yarn = Crop(props, 0, 0, 128, 128), Feathers = Crop(props, 128, 0, 128, 128)
             };
             RenderOptions.SetBitmapScalingMode(kitten, BitmapScalingMode.HighQuality);
             container.Children.Add(kitten);
+            var controls = Horizontal();
+            controls.HorizontalAlignment = HorizontalAlignment.Center;
+            controls.VerticalAlignment = VerticalAlignment.Bottom;
+            var wand = Clickable(new Image { Source = kitten.Feathers, Height = 20 }, PlayWand, "玩逗猫棒");
+            var ball = Clickable(new Image { Source = kitten.Yarn, Height = 20 }, PlayBall, "扑球");
+            wand.Width = ball.Width = 27;
+            controls.Children.Add(wand);
             bowl = Clickable(null, Feed);
-            bowl.HorizontalAlignment = HorizontalAlignment.Center;
-            bowl.VerticalAlignment = VerticalAlignment.Bottom;
-            bowl.Padding = new Thickness(9, 3, 9, 3);
-            bowl.Background = Paint("#FAFFFFFF");
-            container.Children.Add(bowl);
+            bowl.Height = wand.Height = ball.Height = 25;
+            bowl.Margin = new Thickness(3, 0, 3, 0);
+            bowl.Padding = new Thickness(7, 2, 7, 2);
+            bowl.Background = wand.Background = ball.Background = Paint("#FAFFFFFF");
+            controls.Children.Add(bowl);
+            controls.Children.Add(ball);
+            container.Children.Add(controls);
+            ShowBreed(data.CatBreed);
             UpdateBowl();
             bool moved = false;
             Point start = new Point();
@@ -88,26 +94,22 @@ namespace DayDayUP
                 }
                 ToggleAgenda();
             };
-            kitten.MouseRightButtonUp += delegate { if (!eating) Pose(2, 1500); };
-            poseTimer.Tick += delegate {
-                poseTimer.Stop();
-                kitten.Source = poses[0];
-                if (eating)
-                {
-                    eating = false;
-                    bowl.IsEnabled = true;
-                    kitten.RenderTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                }
+            kitten.MouseRightButtonUp += delegate { Perform(Activity.Pet); };
+            kitten.MouseDown += (sender, e) => {
+                if (e.ChangedButton == MouseButton.Middle) { PlayWand(); e.Handled = true; }
             };
-            blinkTimer.Tick += delegate {
-                blinkTimer.Interval = TimeSpan.FromSeconds(motion.Next(6, 14));
-                if (!poseTimer.IsEnabled) Pose(1, 230);
+            int idle = 0;
+            var pastimes = new[] { Activity.Wand, Activity.Wash, Activity.Ball, Activity.Stretch, Activity.Nap };
+            idleTimer.Tick += delegate {
+                idleTimer.Interval = TimeSpan.FromSeconds(motion.Next(7, 14));
+                if (activity != Activity.Rest || kitten.IsMouseCaptured) return;
+                Perform(idle % 2 == 0 ? pastimes[idle / 2] : Activity.Blink);
+                idle = (idle + 1) % (2 * pastimes.Length);
             };
-            blinkTimer.Interval = TimeSpan.FromSeconds(7);
-            blinkTimer.Start();
+            idleTimer.Start();
             cat.Closed += delegate {
-                blinkTimer.Stop();
-                poseTimer.Stop();
+                idleTimer.Stop();
+                StopMotion();
                 cat = null;
                 if (!lifetime.IsCancellationRequested) Close();
             };
@@ -121,6 +123,12 @@ namespace DayDayUP
             {
                 PositionAgenda();
                 Restore();
+                if (deadline != null && panel == null)
+                {
+                    selected = today;
+                    view = 0;
+                    DrawCalendar(deadline.Start);
+                }
             }
         }
 
@@ -141,18 +149,27 @@ namespace DayDayUP
             Top = Math.Max(area.Top, Math.Min(cat.Top + cat.Height - fullHeight, area.Bottom - fullHeight));
         }
 
-        void Pose(int index, int milliseconds)
+        void PlayWand() { Perform(Activity.Wand); }
+        void PlayBall() { Perform(Activity.Ball); }
+        void PreviewKnock() { Perform(Activity.Knock); }
+
+        void CheckDeadlines()
         {
-            poseTimer.Stop();
-            kitten.Source = poses[index];
-            if (index == 3)
+            if (cat == null) return;
+            var due = data.DueSoon(DateTime.Now);
+            deadline = due.FirstOrDefault();
+            string hint = String.Join("\n", due.Select(a => Planner.Time(a.End) + " 截止 · " + a.Title));
+            kitten.ToolTip = deadline == null ? CatHint : hint + "\n" + CatHint;
+            bowl.Background = Paint(deadline == null ? "#FAFFFFFF" : "#FFFFE4B3");
+            if (deadline == null)
             {
-                var chew = new DoubleAnimation(1, .965, TimeSpan.FromMilliseconds(225))
-                    { AutoReverse = true, RepeatBehavior = new RepeatBehavior(6) };
-                kitten.RenderTransform.BeginAnimation(ScaleTransform.ScaleYProperty, chew);
+                reminded.Clear();
+                return;
             }
-            poseTimer.Interval = TimeSpan.FromMilliseconds(milliseconds);
-            poseTimer.Start();
+            if (eating || kitten.IsMouseCaptured) return;
+            bool knock = false;
+            foreach (var item in due) knock |= reminded.Add(item.Id + "/" + item.Date + "/" + item.End);
+            if (knock) Perform(Activity.Knock);
         }
 
         void UpdateBowl()
@@ -173,7 +190,8 @@ namespace DayDayUP
             bool saved = Save();
             DrawCalendar(null, true);
             UpdateBowl();
-            if (reward && !eating && kitten != null) Pose(2, 1300);
+            if (reward && kitten != null) Perform(Activity.Pet);
+            CheckDeadlines();
             if (!saved) return;
             if (reward) Notify("猫粮 +1  ·  现有 " + data.Food + " 份，点击食碗投喂");
             else if (!done) Notify("已撤销完成");
@@ -192,9 +210,8 @@ namespace DayDayUP
             }
             data.Food--;
             if (!Save()) { data.Food++; return; }
-            eating = true;
+            Perform(Activity.Eat);
             UpdateBowl();
-            Pose(3, 2700);
         }
     }
 }

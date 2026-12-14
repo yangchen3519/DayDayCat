@@ -7,4 +7,8 @@ if not exist "%fx%\csc.exe" set "fx=%SystemRoot%\Microsoft.NET\Framework\v4.0.30
   /reference:System.Security.dll /reference:System.Web.Extensions.dll Store.cs tests\PlannerChecks.cs
 if errorlevel 1 exit /b 1
 tests\PlannerChecks.exe
+if errorlevel 1 exit /b 1
+call build.cmd test
+if errorlevel 1 exit /b 1
+tests\WidgetChecks.exe %*
 exit /b %errorlevel%
