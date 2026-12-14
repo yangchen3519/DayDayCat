@@ -105,9 +105,25 @@ namespace DayDayUP
             };
             blinkTimer.Interval = TimeSpan.FromSeconds(7);
             blinkTimer.Start();
-            cat.Closed += delegate { blinkTimer.Stop(); poseTimer.Stop(); };
+            cat.Closed += delegate {
+                blinkTimer.Stop();
+                poseTimer.Stop();
+                cat = null;
+                if (!lifetime.IsCancellationRequested) Close();
+            };
             if (!data.Left.HasValue) PositionAgenda();
-            cat.Show();
+        }
+
+        public void ShowCat()
+        {
+            if (cat == null || lifetime.IsCancellationRequested) return;
+            if (IsVisible) Hide();
+            if (!cat.IsVisible) cat.Show();
+            cat.WindowState = WindowState.Normal;
+            // A shortcut launch should also surface an unpinned cat behind other windows.
+            cat.Topmost = true;
+            cat.Activate();
+            cat.Topmost = data.Pinned;
         }
 
         void ToggleAgenda()

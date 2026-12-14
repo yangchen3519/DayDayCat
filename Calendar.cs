@@ -19,10 +19,12 @@ namespace DayDayUP
         static readonly string[] TagFills = { "#F4EDFC", "#E5F6F2", "#FFF2DF", "#FCEBF1", "#E9F3FF" };
         const double Hour = 74;
         const double Gutter = 49;
+        const int StepMinutes = 30;
+        const int Midnight = 24 * 60;
         const string Days = "一二三四五六日";
         Border nowMark;
         ScrollViewer timeline;
-        int dragOrigin = -1;
+        bool selectingTime;
         readonly DispatcherTimer scrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
 
         static int WeekIndex(DateTime date) { return ((int)date.DayOfWeek + 6) % 7; }
@@ -44,7 +46,7 @@ namespace DayDayUP
 
         void DrawCalendar(int? focus = null, bool keepScroll = false)
         {
-            if (dragOrigin >= 0) return;
+            if (selectingTime) return;
             double offset = keepScroll && timeline != null && timeline.ExtentHeight > 0 ? timeline.VerticalOffset : -1;
             timeline = null;
             nowMark = null;
@@ -73,7 +75,7 @@ namespace DayDayUP
                 dateContext.Text = "";
             }
 
-            Rows(calendar, 51, view < 2 ? 54 : 0, -1);
+            Rows(calendar, 45, view < 2 ? 54 : 0, -1);
             var nav = Row(27, 46, 27, -1, 144, 14, 29);
             nav.Margin = new Thickness(12, 0, 18, 0);
             Add(nav, Tool(Back, "上一" + Views[view], () => Navigate(-1)));
@@ -91,8 +93,9 @@ namespace DayDayUP
             Add(nav, new Border { Background = Paint("#F0F4F9"), CornerRadius = new CornerRadius(10),
                 Child = tabs, Padding = new Thickness(3), Height = 31 }, 4);
             var create = Tool(Plus, "新建日程", () => {
-                int start = selected == today ? Math.Min(1410, ((int)DateTime.Now.TimeOfDay.TotalMinutes / 15 + 1) * 15) : 540;
-                NewEntry(selected, start, start + 30);
+                int next = ((int)DateTime.Now.TimeOfDay.TotalMinutes / StepMinutes + 1) * StepMinutes;
+                int start = selected == today ? Math.Min(Midnight - StepMinutes, next) : 540;
+                NewEntry(selected, start, start + StepMinutes);
             }, White, 21);
             create.Width = create.Height = 29;
             create.Background = Paint(Blue);
@@ -192,17 +195,19 @@ namespace DayDayUP
         void DrawTimeline(DateTime start, int columns, int? focus, double offset)
         {
             double width = Math.Floor((Width - 24 - 16 - 20 - Gutter) / columns);
-            var grid = new Canvas { Height = 24 * Hour, Background = Brushes.Transparent, ClipToBounds = true };
+            var grid = new Canvas { Height = 24 * Hour + 17, Background = Brushes.Transparent, ClipToBounds = true };
             timeline = Scroller(grid);
             timeline.Margin = new Thickness(16, 7, 10, 8);
             timeline.VerticalScrollBarVisibility = ScrollBarVisibility.Visible;
             Add(calendar, timeline, 0, 2);
-            for (int i = 0; i < 24; i++)
+            for (int minuteOfDay = 0; minuteOfDay <= Midnight; minuteOfDay += StepMinutes)
             {
-                var label = Label(Planner.Time(i * 60), 11.5, Muted);
-                At(grid, label, 0, i * Hour + 1);
-                At(grid, new Border { Width = width * columns, Height = 1, Background = Paint(Rule) }, Gutter, i * Hour + 8);
-                At(grid, new Border { Width = width * columns, Height = 1, Background = Paint("#F3F6FA") }, Gutter, (i + .5) * Hour + 8);
+                bool fullHour = minuteOfDay % 60 == 0;
+                double y = minuteOfDay * Hour / 60;
+                var label = Label(Planner.Time(minuteOfDay), 11.5, fullHour ? Muted : "#8698AB");
+                At(grid, label, 0, y + 1);
+                At(grid, new Border { Width = width * columns, Height = 1,
+                    Background = Paint(fullHour ? Rule : "#EFF3F8") }, Gutter, y + 8);
             }
             var all = new List<Appointment>();
             for (int i = 0; i < columns; i++)
@@ -225,7 +230,7 @@ namespace DayDayUP
             }
             var first = all.OrderByDescending(e => e.Date == Planner.Key(selected)).ThenBy(e => e.Start).FirstOrDefault();
             int minute = focus ?? (first == null ? 540 : first.Start);
-            timeline.ScrollToVerticalOffset(offset >= 0 ? offset : Math.Max(0, minute * Hour / 60 - 41));
+            timeline.ScrollToVerticalOffset(offset >= 0 ? offset : Math.Max(0, minute * Hour / 60 - Hour / 2));
         }
 
         static void At(Canvas canvas, UIElement control, double left, double top)
@@ -340,15 +345,20 @@ namespace DayDayUP
             return frame;
         }
 
-        static int Slot(double y)
+        static int Slot(double y, bool nearest)
         {
-            return Math.Max(0, Math.Min(1440, (int)Math.Round((y - 8) / Hour * 4) * 15));
+            double index = (y - 8) / Hour * 60 / StepMinutes;
+            int minute = (int)(nearest ? Math.Round(index, MidpointRounding.AwayFromZero) : Math.Floor(index)) * StepMinutes;
+            return Math.Max(0, Math.Min(Midnight, minute));
         }
 
-        static void Range(int origin, int current, out int from, out int to)
+        static void Range(double anchorY, double y, out int from, out int to)
         {
-            from = Math.Min(1425, Math.Min(origin, current));
-            to = origin == current ? Math.Min(1440, from + 30) : Math.Min(1440, Math.Max(origin, current));
+            bool dragging = Math.Abs(y - anchorY) >= SystemParameters.MinimumVerticalDragDistance;
+            int origin = Slot(anchorY, dragging);
+            int current = dragging ? Slot(y, true) : origin;
+            from = Math.Min(Midnight - StepMinutes, Math.Min(origin, current));
+            to = origin == current ? from + StepMinutes : Math.Max(origin, current);
         }
 
         void BindDrag(Canvas column, DateTime date)
@@ -356,22 +366,25 @@ namespace DayDayUP
             var previewText = Label("", 11.5, Blue, true, 5);
             var preview = new Border { Background = Paint("#DEDEEDFF"), CornerRadius = new CornerRadius(7), Width = column.Width,
                 BorderBrush = Paint(Blue), BorderThickness = new Thickness(1), IsHitTestVisible = false, Child = previewText };
+            double anchorY = 0;
             Action update = () => {
                 int start, end;
-                Range(dragOrigin, Slot(Mouse.GetPosition(column).Y), out start, out end);
+                Range(anchorY, Mouse.GetPosition(column).Y, out start, out end);
                 preview.Height = (end - start) * Hour / 60;
                 Canvas.SetTop(preview, start * Hour / 60 + 8);
                 previewText.Text = Planner.Time(start) + " – " + Planner.Time(end);
             };
             EventHandler edgeScroll = delegate {
+                if (Math.Abs(Mouse.GetPosition(column).Y - anchorY) < SystemParameters.MinimumVerticalDragDistance) return;
                 double y = Mouse.GetPosition(timeline).Y;
                 if (y < 12) timeline.ScrollToVerticalOffset(timeline.VerticalOffset - 5);
                 if (y > timeline.ViewportHeight - 12) timeline.ScrollToVerticalOffset(timeline.VerticalOffset + 5);
                 update();
             };
             column.MouseLeftButtonDown += (o, e) => {
-                if (dragOrigin >= 0 || !column.CaptureMouse()) return;
-                dragOrigin = Slot(e.GetPosition(column).Y);
+                if (selectingTime || !column.CaptureMouse()) return;
+                selectingTime = true;
+                anchorY = e.GetPosition(column).Y;
                 column.Children.Add(preview);
                 scrollTimer.Tick += edgeScroll;
                 scrollTimer.Start();
@@ -382,13 +395,13 @@ namespace DayDayUP
                 if (!column.Children.Contains(preview)) return;
                 scrollTimer.Stop();
                 scrollTimer.Tick -= edgeScroll;
-                dragOrigin = -1;
+                selectingTime = false;
                 column.Children.Remove(preview);
             };
             column.MouseLeftButtonUp += (o, e) => {
-                if (dragOrigin < 0 || !column.IsMouseCaptured) return;
+                if (!selectingTime || !column.IsMouseCaptured) return;
                 int start, end;
-                Range(dragOrigin, Slot(e.GetPosition(column).Y), out start, out end);
+                Range(anchorY, e.GetPosition(column).Y, out start, out end);
                 column.ReleaseMouseCapture();
                 e.Handled = true;
                 NewEntry(date, start, end);

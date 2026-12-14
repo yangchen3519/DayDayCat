@@ -31,14 +31,19 @@ namespace DayDayUP
                 try
                 {
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                    var app = new Application();
+                    var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayDayUP");
                     var widget = new Widget(new LocalStore(directory));
-                    widget.Loaded += delegate { widget.Hide(); };
-                    var registration = ThreadPool.RegisterWaitForSingleObject(signal,
-                        (o, timeout) => widget.Dispatcher.BeginInvoke(new Action(widget.Restore)), null, -1, false);
-                    app.Run(widget);
-                    registration.Unregister(null);
+                    // Keep the agenda unshown until the user opens it from the cat or tray.
+                    app.MainWindow = widget;
+                    RegisteredWaitHandle registration = null;
+                    app.Startup += delegate {
+                        widget.Start();
+                        registration = ThreadPool.RegisterWaitForSingleObject(signal,
+                            (o, timeout) => widget.Dispatcher.BeginInvoke(new Action(widget.ShowCat)), null, -1, false);
+                    };
+                    app.Run();
+                    if (registration != null) registration.Unregister(null);
                 }
                 catch (Exception ex)
                 {
@@ -144,7 +149,7 @@ namespace DayDayUP
             Content = frame;
             shell.SizeChanged += delegate { shell.Clip = new RectangleGeometry(new Rect(shell.RenderSize), 20, 20); };
             shell.Children.Add(home);
-            Rows(home, 136, -1, 224);
+            Rows(home, 110, -1, 0);
             Add(home, Header(), 0, 0);
             Add(home, calendar, 0, 1);
             Add(home, bulletin, 0, 2);
@@ -164,16 +169,6 @@ namespace DayDayUP
             KeyDown += delegate(object sender, KeyEventArgs args) {
                 if (args.Key == Key.Escape && panel != null) { ClosePage(); args.Handled = true; }
             };
-            Loaded += delegate {
-                StartTray();
-                StartCat();
-                timer.Interval = TimeSpan.FromSeconds(30);
-                timer.Tick += delegate { Tick(); };
-                timer.Start();
-                Save();
-                Daily();
-                if (keyError != null) Notify(keyError);
-            };
             Closed += delegate {
                 lifetime.Cancel();
                 timer.Stop();
@@ -182,6 +177,19 @@ namespace DayDayUP
                 Save();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); }
             };
+        }
+
+        public void Start()
+        {
+            StartTray();
+            StartCat();
+            ShowCat();
+            timer.Interval = TimeSpan.FromSeconds(30);
+            timer.Tick += delegate { Tick(); };
+            timer.Start();
+            Save();
+            Daily();
+            if (keyError != null) Notify(keyError);
         }
 
         void StartTray()

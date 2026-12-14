@@ -74,8 +74,7 @@ namespace DayDayUP
                 Exercise task;
                 string title = Exercises.TryGetValue(id, out task) ? task.Topic :
                     date == Anchor ? "Occupancy 与 Warp 调度" : "GPU 架构面试训练";
-                bool weekend = day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday;
-                int start = weekend ? 600 : 1140;
+                const int start = 7 * 60 + 30;
                 events.Add(new Appointment {
                     Id = id, Date = date, Start = start, End = start + 60, Title = title, Tag = "面试", Notes = ""
                 });

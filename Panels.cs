@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Text.RegularExpressions;
@@ -22,6 +21,7 @@ namespace DayDayUP
         string keyError;
         string newsError;
         bool refreshing;
+        bool newsCollapsed;
         ScrollViewer reader;
 
         StackPanel OpenPage(string title, string name)
@@ -104,12 +104,16 @@ namespace DayDayUP
                 Start = start, End = end, Title = "", Tag = Tags[0], Notes = "" }, true);
         }
 
-        static int ParseMinute(string text)
+        ComboBox TimePicker(int minute, bool ending)
         {
-            if (text.Trim() == "24:00") return 1440;
-            DateTime value;
-            return DateTime.TryParseExact(text.Trim().Replace('：', ':'), new[] { "HH:mm", "H:mm" },
-                CultureInfo.InvariantCulture, DateTimeStyles.None, out value) ? value.Hour * 60 + value.Minute : -1;
+            var picker = new ComboBox { Style = (Style)Resources["TimePicker"], SelectedValuePath = "Tag" };
+            int first = ending ? StepMinutes : 0;
+            var times = Enumerable.Range(0, Midnight / StepMinutes).Select(i => first + i * StepMinutes);
+            // Keep the exact timestamp when reopening an appointment from the earlier minute-based editor.
+            foreach (int time in times.Union(new[] { minute }).OrderBy(t => t))
+                picker.Items.Add(new ComboBoxItem { Content = Planner.Time(time), Tag = time });
+            picker.SelectedValue = minute;
+            return picker;
         }
 
         void Editor(Appointment item, bool isNew = false)
@@ -123,8 +127,23 @@ namespace DayDayUP
                 Height = 35, Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
             main.Children.Add(day);
             var time = Row(-1, 12, -1);
-            var start = Field(Planner.Time(item.Start), 5);
-            var end = Field(Planner.Time(item.End), 5);
+            var start = TimePicker(item.Start, false);
+            var end = TimePicker(item.End, true);
+            int duration = item.End - item.Start;
+            Action<int> limitEnd = from => {
+                foreach (ComboBoxItem option in end.Items)
+                    option.IsEnabled = (int)option.Tag > from;
+            };
+            limitEnd(item.Start);
+            start.SelectionChanged += (sender, change) => {
+                int from = (int)((ComboBoxItem)change.AddedItems[0]).Tag;
+                limitEnd(from);
+                int next = (from + duration + StepMinutes - 1) / StepMinutes * StepMinutes;
+                end.SelectedValue = Math.Min(Midnight, next);
+            };
+            end.SelectionChanged += (sender, change) => {
+                duration = (int)((ComboBoxItem)change.AddedItems[0]).Tag - (int)((ComboBoxItem)start.SelectedItem).Tag;
+            };
             var first = new StackPanel();
             var last = new StackPanel();
             Section(first, "开始");
@@ -158,12 +177,11 @@ namespace DayDayUP
             var notes = Field(item.Notes, 2500, 4);
             main.Children.Add(notes);
             var save = TextButton("保存日程", () => {
-                int from = ParseMinute(start.Text);
-                int to = ParseMinute(end.Text);
+                int from = (int)start.SelectedValue;
+                int to = (int)end.SelectedValue;
                 if (String.IsNullOrWhiteSpace(title.Text) || !day.SelectedDate.HasValue)
                 { Notify("请填写标题和日期。"); return; }
-                if (from < 0 || to <= from || from >= 1440)
-                { Notify("请用 24 小时格式填写时间，结束时间要晚于开始时间。"); return; }
+                if (to <= from) { Notify("结束时间要晚于开始时间。"); return; }
                 DateTime date = day.SelectedDate.Value;
                 var change = new Appointment { Id = item.Id, Title = title.Text.Trim(), Date = Planner.Key(date), Tag = tag,
                     Notes = notes.Text.Trim(), Start = from, End = to };
@@ -250,12 +268,18 @@ namespace DayDayUP
         void DrawNews()
         {
             bulletin.Children.Clear();
-            var content = new Grid { Margin = new Thickness(18, 0, 18, 11) };
-            Rows(content, 1, 44, -1);
+            var content = new Grid { Margin = new Thickness(18, 0, 18, 7) };
+            Rows(content, 1, 36, 0);
             Add(content, new Border { Height = 1, Background = Paint(Rule) });
             var title = Row(21, -1, 0, 30);
             Add(title, Symbol(Paper, 18, Blue));
-            Add(title, Label("行业日报", 15.5, Ink, true, 5), 1);
+            var caption = Horizontal();
+            caption.Children.Add(Label("行业日报", 14.5, Ink, true, 5));
+            caption.Children.Add(Symbol(newsCollapsed ? Forward : "M5 8 L10 13 L15 8", 15, Muted));
+            var fold = Clickable(caption, () => { newsCollapsed = !newsCollapsed; DrawNews(); },
+                newsCollapsed ? "展开日报" : "收起日报，放大日程区");
+            fold.HorizontalAlignment = HorizontalAlignment.Left;
+            Add(title, fold, 1);
             string edition = data.News.Count == 0 ? "离线精选" :
                 data.Edition == Planner.Key(today) ? "今日 · 联网检索" : data.Edition + " · 缓存";
             if (apiKey.Length == 0) edition = "设置 OpenAI";
@@ -272,6 +296,8 @@ namespace DayDayUP
             refresh.IsEnabled = !refreshing;
             Add(title, refresh, 3);
             Add(content, title, 0, 1);
+            bulletin.Children.Add(content);
+            if (newsCollapsed) return;
 
             var stories = data.News.Count > 0 ? data.News : Planner.ReadingList();
             var list = new UniformGrid { Columns = 1, Rows = stories.Count };
@@ -281,21 +307,14 @@ namespace DayDayUP
             for (int i = 0; i < stories.Count; i++)
             {
                 var article = stories[i];
-                var line = Row(38, -1, 16);
-                var icon = new Border { Width = 35, Height = 35, CornerRadius = new CornerRadius(11), Background = Paint(fills[i]),
-                    Child = Symbol(icons[i], 19, colors[i]) };
+                var line = Row(30, -1, 16);
+                line.Height = 43;
+                var icon = new Border { Width = 29, Height = 29, CornerRadius = new CornerRadius(9), Background = Paint(fills[i]),
+                    Child = Symbol(icons[i], 17, colors[i]) };
                 Add(line, icon);
                 var words = new StackPanel { Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-                words.Children.Add(Label(article.Title, 13.8, Ink, true));
-                var brief = Label(article.Summary, 12, Muted);
-                brief.Margin = new Thickness(0, 3, 0, 0);
-                words.Children.Add(brief);
-                if (stories.Count < 3)
-                {
-                    var source = Label(SourceText(article), 11, Muted);
-                    source.Margin = new Thickness(0, 4, 0, 0);
-                    words.Children.Add(source);
-                }
+                words.Children.Add(Label(article.Title, 13, Ink, true));
+                words.Children.Add(Label(article.Summary, 11.5, Muted));
                 Add(line, words, 1);
                 Add(line, Symbol(Forward, 14, "#8198AE"), 2);
                 var open = Clickable(line, () => ArticlePage(article), article.Title + " · " + SourceText(article));
@@ -303,7 +322,6 @@ namespace DayDayUP
                 list.Children.Add(open);
             }
             Add(content, list, 0, 2);
-            bulletin.Children.Add(content);
         }
 
         static string SourceText(Article article)
