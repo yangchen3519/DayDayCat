@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f0">
+  <title>DayDayUP</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main class="widget">
+    <header class="masthead">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>DayDayUP</div>
+      <button id="today" class="today-button" type="button"><span class="today-dot" aria-hidden="true"></span>今天</button>
+    </header>
+
+    <section class="calendar-card" aria-labelledby="period-title">
+      <header class="calendar-head">
+        <div class="date-copy">
+          <div id="period-context" class="date-context"></div>
+          <h1 id="period-title"></h1>
+        </div>
+        <div class="calendar-navigation">
+          <button id="previous" class="icon-button" type="button" aria-label="上一天" title="上一天"><i class="arrow previous" aria-hidden="true"></i></button>
+          <button id="next" class="icon-button" type="button" aria-label="下一天" title="下一天"><i class="arrow" aria-hidden="true"></i></button>
+        </div>
+      </header>
+      <div class="view-switch" role="group" aria-label="日历视图">
+        <button data-view="day" type="button" aria-pressed="true">日</button>
+        <button data-view="week" type="button" aria-pressed="false">周</button>
+        <button data-view="month" type="button" aria-pressed="false">月</button>
+        <button data-view="year" type="button" aria-pressed="false">年</button>
+      </div>
+      <div id="week-strip" class="week-strip"></div>
+      <div class="schedule-head">
+        <div class="schedule-label"><h2 id="schedule-title">今日日程</h2><span id="schedule-count" class="schedule-count"></span></div>
+        <button id="new-event" class="primary compact" type="button"><span aria-hidden="true">＋</span> 新建</button>
+      </div>
+      <div id="calendar-view"></div>
+      <footer class="calendar-foot">
+        <div id="legend" class="legend" aria-label="日程标签"></div>
+        <span id="calendar-help">拖拽空白处创建</span>
+      </footer>
+    </section>
+
+    <section class="news-card" aria-labelledby="news-heading">
+      <header class="news-head">
+        <div><h2 id="news-heading">行业日报</h2><p id="news-status" aria-live="polite">AI 芯片与计算架构</p></div>
+        <div class="news-actions"><button id="toggle-news" class="news-toggle" type="button" aria-pressed="false">精选</button><button id="refresh-news" class="icon-button refresh" type="button" aria-label="刷新行业日报" title="刷新行业日报"><span aria-hidden="true">↻</span></button></div>
+      </header>
+      <div id="news-list" class="news-list"></div>
+    </section>
+    <p id="toast" class="toast" role="status" hidden></p>
+  </main>
+
+  <dialog id="event-dialog" aria-labelledby="event-heading">
+    <form id="event-form">
+      <header class="dialog-head"><h2 id="event-heading">新建日程</h2><button class="icon-button close" data-close type="button" aria-label="关闭">×</button></header>
+      <label>标题<input name="title" type="text" maxlength="120" placeholder="给这段时间起个名字" required autofocus></label>
+      <div class="form-row date-row">
+        <label>日期<input name="date" type="date" required></label>
+        <label>标签<select name="tag" required></select></label>
+      </div>
+      <div class="form-row">
+        <label>开始<input name="start" type="time" required></label>
+        <label>结束<input name="end" type="time" required></label>
+      </div>
+      <label>备注<textarea name="notes" rows="4" maxlength="2400" placeholder="添加准备内容或练习步骤"></textarea></label>
+      <a id="event-reference" class="reference" target="_blank" rel="noreferrer" hidden>查看参考资料 ↗</a>
+      <p id="event-error" class="form-error" role="alert" hidden></p>
+      <footer class="dialog-actions"><button id="delete-event" class="delete-button" type="button" hidden>删除</button><button class="secondary" data-close type="button">取消</button><button class="primary" type="submit">保存日程</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="news-dialog" aria-labelledby="article-title">
+    <article>
+      <header class="dialog-head"><div id="article-meta" class="article-meta"></div><button class="icon-button close" data-close type="button" aria-label="关闭">×</button></header>
+      <h2 id="article-title"></h2>
+      <p id="article-intro" class="article-intro"></p>
+      <div id="article-body"></div>
+      <a id="article-link" class="primary article-link" target="_blank" rel="noreferrer">阅读原文 ↗</a>
+    </article>
+  </dialog>
+  <noscript>请启用 JavaScript 后使用 DayDayUP。</noscript>
+</body>
+</html>
