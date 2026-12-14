@@ -114,18 +114,6 @@ namespace DayDayUP
             if (!data.Left.HasValue) PositionAgenda();
         }
 
-        public void ShowCat()
-        {
-            if (cat == null || lifetime.IsCancellationRequested) return;
-            if (IsVisible) Hide();
-            if (!cat.IsVisible) cat.Show();
-            cat.WindowState = WindowState.Normal;
-            // A shortcut launch should also surface an unpinned cat behind other windows.
-            cat.Topmost = true;
-            cat.Activate();
-            cat.Topmost = data.Pinned;
-        }
-
         void ToggleAgenda()
         {
             if (IsVisible) Hide();

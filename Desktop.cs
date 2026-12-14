@@ -40,7 +40,7 @@ namespace DayDayUP
                     app.Startup += delegate {
                         widget.Start();
                         registration = ThreadPool.RegisterWaitForSingleObject(signal,
-                            (o, timeout) => widget.Dispatcher.BeginInvoke(new Action(widget.ShowCat)), null, -1, false);
+                            (o, timeout) => widget.Dispatcher.BeginInvoke(new Action(widget.ActivateExisting)), null, -1, false);
                     };
                     app.Run();
                     if (registration != null) registration.Unregister(null);
@@ -183,13 +183,31 @@ namespace DayDayUP
         {
             StartTray();
             StartCat();
-            ShowCat();
+            ActivateExisting();
             timer.Interval = TimeSpan.FromSeconds(30);
             timer.Tick += delegate { Tick(); };
             timer.Start();
             Save();
             Daily();
             if (keyError != null) Notify(keyError);
+        }
+
+        public void ActivateExisting()
+        {
+            if (cat == null || lifetime.IsCancellationRequested) return;
+            RaiseWindow(cat);
+            // A hidden agenda was deliberately put away. A visible one may have an unfinished edit.
+            if (IsVisible) RaiseWindow(this);
+        }
+
+        static void RaiseWindow(Window window)
+        {
+            if (!window.IsVisible) window.Show();
+            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+            bool pinned = window.Topmost;
+            window.Topmost = true;
+            window.Activate();
+            window.Topmost = pinned;
         }
 
         void StartTray()
