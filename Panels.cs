@@ -52,9 +52,13 @@ namespace DayDayUP
             if (leaving != null) leaving();
             leaving = null;
             page = "";
+            // Move input focus back into the persistent navigation before detaching the editor.
+            home.Visibility = Visibility.Visible;
+            if (panel.IsKeyboardFocusWithin) viewTabs[view].Focus();
             shell.Children.Remove(panel);
             panel = null;
-            home.Visibility = Visibility.Visible;
+            reader = null;
+            if (nowMark != null) UpdateLine();
         }
 
         static void Section(Panel parent, string name, string info = null)
@@ -267,11 +271,14 @@ namespace DayDayUP
 
         void DrawNews()
         {
+            if (Content == null) return;
             bulletin.Children.Clear();
-            var content = new Grid { Margin = new Thickness(18, 0, 18, 7) };
-            Rows(content, 1, 36, 0);
+            const int storyHeight = 58;
+            var content = new Grid { Margin = new Thickness(18, 0, 10, 8) };
+            Rows(content, 1, 40, 0);
             Add(content, new Border { Height = 1, Background = Paint(Rule) });
             var title = Row(21, -1, 0, 30);
+            title.Margin = new Thickness(0, 0, 8, 0);
             Add(title, Symbol(Paper, 18, Blue));
             var caption = Horizontal();
             caption.Children.Add(Label("行业日报", 14.5, Ink, true, 5));
@@ -300,28 +307,40 @@ namespace DayDayUP
             if (newsCollapsed) return;
 
             var stories = data.News.Count > 0 ? data.News : Planner.ReadingList();
-            var list = new UniformGrid { Columns = 1, Rows = stories.Count };
+            var list = new StackPanel();
             string[] icons = { Chip, Layers, Graph };
             string[] colors = { "#307ACB", "#247E77", "#A96727" };
             string[] fills = { "#E9F3FF", "#E4F5F0", "#FFF2E3" };
             for (int i = 0; i < stories.Count; i++)
             {
                 var article = stories[i];
-                var line = Row(30, -1, 16);
-                line.Height = 43;
-                var icon = new Border { Width = 29, Height = 29, CornerRadius = new CornerRadius(9), Background = Paint(fills[i]),
-                    Child = Symbol(icons[i], 17, colors[i]) };
+                var line = Row(34, -1, 16);
+                line.Height = storyHeight;
+                line.Margin = new Thickness(0, 0, 8, 0);
+                var icon = new Border { Width = 33, Height = 33, CornerRadius = new CornerRadius(10), Background = Paint(fills[i % fills.Length]),
+                    Child = Symbol(icons[i % icons.Length], 18, colors[i % colors.Length]) };
                 Add(line, icon);
-                var words = new StackPanel { Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-                words.Children.Add(Label(article.Title, 13, Ink, true));
-                words.Children.Add(Label(article.Summary, 11.5, Muted));
+                var words = new StackPanel { Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                words.Children.Add(Label(article.Title, 13.5, Ink, true));
+                var summary = Label(article.Summary, 12, Muted);
+                summary.Margin = new Thickness(0, 4, 0, 0);
+                words.Children.Add(summary);
                 Add(line, words, 1);
                 Add(line, Symbol(Forward, 14, "#8198AE"), 2);
+                if (i > 0)
+                    Add(line, new Border { Height = 1, Background = Paint("#EFF3F8"),
+                        VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 0, 0, 0) }, 1);
                 var open = Clickable(line, () => ArticlePage(article), article.Title + " · " + SourceText(article));
                 open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 list.Children.Add(open);
             }
-            Add(content, list, 0, 2);
+            if (stories.Count <= 2) Add(content, list, 0, 2);
+            else
+            {
+                var scroller = Scroller(list);
+                scroller.MaxHeight = 2 * storyHeight;
+                Add(content, scroller, 0, 2);
+            }
         }
 
         static string SourceText(Article article)
@@ -437,10 +456,11 @@ namespace DayDayUP
                 Section(main, "追问", turn.FollowUp);
             }
             Section(main, task.Reviews.Count > 0 ? "回答追问" : "你的回答");
-            var answer = Field(task.Draft, 5000, 5);
+            string initialDraft = task.Draft;
+            var answer = Field(initialDraft, 5000, 5);
             answer.TextChanged += delegate { task.Draft = answer.Text; };
             main.Children.Add(answer);
-            leaving = delegate { Save(); };
+            leaving = delegate { if (task.Draft != initialDraft) Save(); };
             bool pending = grading.Contains(item.Id);
             answer.IsReadOnly = pending;
             var submit = TextButton(pending ? "正在批改…" : "提交并获取反馈", () => {

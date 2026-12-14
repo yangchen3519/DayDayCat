@@ -89,9 +89,10 @@ namespace DayDayUP
             {
                 message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 message.Content = new StringContent(serializer.Serialize(request), Encoding.UTF8, "application/json");
-                using (var response = await Client.SendAsync(message, cancel))
+                // Keep response decoding and JSON parsing off the WPF dispatcher.
+                using (var response = await Client.SendAsync(message, cancel).ConfigureAwait(false))
                 {
-                    var body = await response.Content.ReadAsStringAsync();
+                    var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode)
                         throw new InvalidOperationException(Failure((int)response.StatusCode, body));
 

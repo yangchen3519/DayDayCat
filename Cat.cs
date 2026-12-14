@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -23,17 +22,14 @@ namespace DayDayUP
 
         void StartCat()
         {
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Kitten.png"))
+            // Half-size atlas still provides over two pixels per displayed DIP.
+            var sheet = LoadBitmap("Kitten.png", 627);
+            var cells = new[] { new Int32Rect(16, 0, 305, 307), new Int32Rect(316, 0, 305, 307),
+                new Int32Rect(20, 308, 309, 319), new Int32Rect(327, 322, 300, 305) };
+            for (int i = 0; i < cells.Length; i++)
             {
-                var sheet = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
-                // Align the eyes in the two seated photos for a steady slow blink.
-                var cells = new[] { new Int32Rect(32, 0, 610, 614), new Int32Rect(632, 0, 610, 614),
-                    new Int32Rect(41, 617, 618, 637), new Int32Rect(654, 644, 600, 610) };
-                for (int i = 0; i < cells.Length; i++)
-                {
-                    poses[i] = new CroppedBitmap(sheet, cells[i]);
-                    poses[i].Freeze();
-                }
+                poses[i] = new CroppedBitmap(sheet, cells[i]);
+                poses[i].Freeze();
             }
             var desktop = SystemParameters.WorkArea;
             var container = new Grid();
@@ -95,9 +91,13 @@ namespace DayDayUP
             kitten.MouseRightButtonUp += delegate { if (!eating) Pose(2, 1500); };
             poseTimer.Tick += delegate {
                 poseTimer.Stop();
-                eating = false;
                 kitten.Source = poses[0];
-                UpdateBowl();
+                if (eating)
+                {
+                    eating = false;
+                    bowl.IsEnabled = true;
+                    kitten.RenderTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                }
             };
             blinkTimer.Tick += delegate {
                 blinkTimer.Interval = TimeSpan.FromSeconds(motion.Next(6, 14));

@@ -74,9 +74,9 @@ namespace DayDayUP
         readonly Planner data;
         readonly Grid home = new Grid();
         readonly Grid shell = new Grid();
+        Grid navigation;
         readonly Grid calendar = new Grid();
         readonly Grid bulletin = new Grid();
-        readonly ImageBrush scenery;
         readonly DispatcherTimer timer = new DispatcherTimer();
         readonly Border toast = new Border();
         readonly DispatcherTimer toastTimer = new DispatcherTimer();
@@ -92,9 +92,14 @@ namespace DayDayUP
         Border panel;
         Action leaving;
         string page;
+        bool savePending;
+        string pendingNotice;
 
         public Widget(LocalStore local)
         {
+            // Both windows are small and transparent. Avoid keeping the GPU composition
+            // resources for a full application alive while only the kitten is shown.
+            RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             store = local;
             data = store.Load();
             try { apiKey = store.ReadKey(); }
@@ -102,17 +107,6 @@ namespace DayDayUP
             var assembly = Assembly.GetExecutingAssembly();
             using (var stream = assembly.GetManifestResourceStream("Theme.xaml"))
                 Resources = (ResourceDictionary)XamlReader.Load(stream);
-            using (var stream = assembly.GetManifestResourceStream("Alpine.png"))
-            {
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.StreamSource = stream;
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelWidth = 1200;
-                bitmap.EndInit();
-                bitmap.Freeze();
-                scenery = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
-            }
             Title = "DayDayUP";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -140,19 +134,72 @@ namespace DayDayUP
                 Top = area.Top;
             }
 
+            KeyDown += delegate(object sender, KeyEventArgs args) {
+                if (args.Key == Key.Escape && panel != null) { ClosePage(); args.Handled = true; }
+            };
+            Closed += delegate {
+                lifetime.Cancel();
+                timer.Stop();
+                scrollTimer.Stop();
+                toastTimer.Stop();
+                if (cat != null) cat.Close();
+                if (leaving != null) leaving();
+                if (savePending) Save();
+                if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            };
+        }
+
+        static BitmapImage LoadBitmap(string resource, int pixelWidth)
+        {
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+            {
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.StreamSource = stream;
+                bitmap.DecodePixelWidth = pixelWidth;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                return bitmap;
+            }
+        }
+
+        // The blurred frame is static during scrolling. Rasterize only on resize
+        // (fold/unfold), not on every repaint of the calendar above it.
+        static ImageBrush FrameBackground(Size size)
+        {
+            var visual = new DrawingVisual {
+                Effect = new DropShadowEffect { BlurRadius = 19, ShadowDepth = 3, Opacity = .22, Color = Color.FromRgb(19, 48, 77) }
+            };
+            using (var context = visual.RenderOpen())
+                context.DrawRoundedRectangle(Brushes.White, null, new Rect(12, 12, size.Width - 24, size.Height - 24), 20, 20);
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height),
+                96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            bitmap.Freeze();
+            var brush = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
+            brush.Freeze();
+            return brush;
+        }
+
+        void BuildAgenda()
+        {
             var frame = new Grid();
-            frame.Children.Add(new Border { Margin = new Thickness(12), CornerRadius = new CornerRadius(20),
-                Background = Brushes.White,
-                Effect = new DropShadowEffect { BlurRadius = 19, ShadowDepth = 3, Opacity = .22, Color = Color.FromRgb(19, 48, 77) } });
+            frame.SizeChanged += (sender, args) => {
+                if (args.NewSize.Width > 24 && args.NewSize.Height > 24)
+                    frame.Background = FrameBackground(args.NewSize);
+            };
             shell.Margin = new Thickness(12);
             frame.Children.Add(shell);
             Content = frame;
-            shell.SizeChanged += delegate { shell.Clip = new RectangleGeometry(new Rect(shell.RenderSize), 20, 20); };
             shell.Children.Add(home);
-            Rows(home, 110, -1, 0);
+            Rows(home, 110, 45, -1, 0);
+            Rows(calendar, 0, -1);
             Add(home, Header(), 0, 0);
-            Add(home, calendar, 0, 1);
-            Add(home, bulletin, 0, 2);
+            navigation = BuildNavigation();
+            Add(home, navigation, 0, 1);
+            Add(home, calendar, 0, 2);
+            Add(home, bulletin, 0, 3);
             toast.Background = Paint("#F21A3855");
             toast.Margin = new Thickness(14, 0, 14, 14);
             toast.VerticalAlignment = VerticalAlignment.Bottom;
@@ -166,17 +213,6 @@ namespace DayDayUP
             toastTimer.Tick += delegate { toast.Visibility = Visibility.Collapsed; toastTimer.Stop(); };
             DrawCalendar();
             DrawNews();
-            KeyDown += delegate(object sender, KeyEventArgs args) {
-                if (args.Key == Key.Escape && panel != null) { ClosePage(); args.Handled = true; }
-            };
-            Closed += delegate {
-                lifetime.Cancel();
-                timer.Stop();
-                if (cat != null) cat.Close();
-                if (leaving != null) leaving();
-                Save();
-                if (tray != null) { tray.Visible = false; tray.Dispose(); }
-            };
         }
 
         public void Start()
@@ -187,7 +223,7 @@ namespace DayDayUP
             timer.Interval = TimeSpan.FromSeconds(30);
             timer.Tick += delegate { Tick(); };
             timer.Start();
-            Save();
+            if (!store.HasPlanner) Save();
             Daily();
             if (keyError != null) Notify(keyError);
         }
@@ -226,16 +262,24 @@ namespace DayDayUP
 
         public void Restore()
         {
+            if (Content == null) BuildAgenda();
+            if (nowMark != null) UpdateLine();
             Show();
             Activate();
             if (collapsed) Fold();
+            if (pendingNotice != null)
+            {
+                Notify(pendingNotice);
+                pendingNotice = null;
+            }
         }
 
         void Fold()
         {
             collapsed = !collapsed;
             Height = collapsed ? 160 : fullHeight;
-            calendar.Visibility = bulletin.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            navigation.Visibility = calendar.Visibility = bulletin.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            if (!collapsed && nowMark != null) UpdateLine();
         }
 
         void Tick()
@@ -248,7 +292,7 @@ namespace DayDayUP
                 DrawNews();
                 Daily();
             }
-            else if (nowMark != null) UpdateLine();
+            else if (nowMark != null && IsVisible && !collapsed && panel == null) UpdateLine();
         }
 
         void Daily()
@@ -263,12 +307,13 @@ namespace DayDayUP
         {
             data.Left = Left;
             data.Top = Top;
-            try { store.Save(data); return true; }
-            catch (Exception) { Notify("无法写入本机日程，当前改动暂存在内存中。"); return false; }
+            try { store.Save(data); savePending = false; return true; }
+            catch (Exception) { savePending = true; Notify("无法写入本机日程，当前改动暂存在内存中。"); return false; }
         }
 
         void Notify(string message)
         {
+            if (Content == null) { pendingNotice = message; return; }
             toast.Child = Paragraph(message, 12.5, White);
             toast.Visibility = Visibility.Visible;
             toastTimer.Stop();
@@ -326,7 +371,13 @@ namespace DayDayUP
             details.Children.Add(dateContext);
             date.Children.Add(details);
             content.Children.Add(date);
-            return new Border { Background = scenery, Child = content, ToolTip = "拖动山景移动窗口，双击收起或展开" };
+            var scenery = new ImageBrush(LoadBitmap("Alpine.png", 800)) { Stretch = Stretch.Fill };
+            scenery.Freeze();
+            var header = new Border { Background = scenery, Child = content, ToolTip = "拖动山景移动窗口，双击收起或展开" };
+            // Only the image reaches the rounded top corners. Keep the timeline outside this clip.
+            header.SizeChanged += (sender, args) =>
+                header.Clip = new RectangleGeometry(new Rect(0, 0, args.NewSize.Width, args.NewSize.Height + 20), 20, 20);
+            return header;
         }
 
         void PinStyle()
@@ -391,10 +442,18 @@ namespace DayDayUP
             return label;
         }
 
+        static readonly Dictionary<string, Geometry> symbols = new Dictionary<string, Geometry>();
         static FrameworkElement Symbol(string path, double size, string color = Ink, double weight = 1.65)
         {
+            Geometry geometry;
+            if (!symbols.TryGetValue(path, out geometry))
+            {
+                geometry = Geometry.Parse(path);
+                geometry.Freeze();
+                symbols.Add(path, geometry);
+            }
             var canvas = new Canvas { Width = 20, Height = 20 };
-            canvas.Children.Add(new Shape.Path { Data = Geometry.Parse(path), Stroke = Paint(color), StrokeThickness = weight,
+            canvas.Children.Add(new Shape.Path { Data = geometry, Stroke = Paint(color), StrokeThickness = weight,
                 StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
             return new Viewbox { Width = size, Height = size, Child = canvas, VerticalAlignment = VerticalAlignment.Center };
         }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -64,13 +63,20 @@ namespace DayDayUP
 
         public static string SessionId(DateTime day) { return "training-" + Key(day); }
 
-        public List<Appointment> On(DateTime day)
+        public List<Appointment> On(DateTime day) { return ForDays(day, 1)[0]; }
+
+        // Scan saved edits once per visible range, including sessions moved into it.
+        public List<Appointment>[] ForDays(DateTime first, int count)
         {
-            string date = Key(day);
-            var events = Edits.Values.Where(e => e != null && e.Date == date).ToList();
-            string id = SessionId(day);
-            if (String.CompareOrdinal(date, Anchor) >= 0 && !Edits.ContainsKey(id))
+            var days = new List<Appointment>[count];
+            var byDate = new Dictionary<string, List<Appointment>>(count);
+            for (int i = 0; i < count; i++)
             {
+                string date = Key(first.AddDays(i));
+                var events = days[i] = new List<Appointment>();
+                byDate.Add(date, events);
+                string id = "training-" + date;
+                if (String.CompareOrdinal(date, Anchor) < 0 || Edits.ContainsKey(id)) continue;
                 Exercise task;
                 string title = Exercises.TryGetValue(id, out task) ? task.Topic :
                     date == Anchor ? "Occupancy 与 Warp 调度" : "GPU 架构面试训练";
@@ -79,7 +85,40 @@ namespace DayDayUP
                     Id = id, Date = date, Start = start, End = start + 60, Title = title, Tag = "面试", Notes = ""
                 });
             }
-            return events.OrderBy(e => e.Start).ThenByDescending(e => e.End).ToList();
+            foreach (var edit in Edits.Values)
+            {
+                List<Appointment> events;
+                if (edit != null && byDate.TryGetValue(edit.Date, out events)) events.Add(edit);
+            }
+            foreach (var events in days)
+                if (events.Count > 1)
+                    events.Sort((a, b) => a.Start == b.Start ? b.End.CompareTo(a.End) : a.Start.CompareTo(b.Start));
+            return days;
+        }
+
+        public int[] MonthCounts(int year)
+        {
+            var counts = new int[12];
+            DateTime anchor = Day(Anchor);
+            for (int month = 1; month <= 12; month++)
+            {
+                var last = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+                if (last >= anchor) counts[month - 1] = Math.Min(last.Day, (last - anchor).Days + 1);
+            }
+            // An edited training replaces its original day, even when deleted or moved across years.
+            string prefix = year.ToString("0000", CultureInfo.InvariantCulture) + "-";
+            string training = "training-" + prefix;
+            foreach (var edit in Edits)
+            {
+                if (edit.Key.StartsWith(training, StringComparison.Ordinal))
+                {
+                    var original = Day(edit.Key.Substring("training-".Length));
+                    if (original >= anchor) counts[original.Month - 1]--;
+                }
+                if (edit.Value != null && edit.Value.Date.StartsWith(prefix, StringComparison.Ordinal))
+                    counts[Day(edit.Value.Date).Month - 1]++;
+            }
+            return counts;
         }
 
         public void Delete(Appointment item)
@@ -133,6 +172,7 @@ namespace DayDayUP
         string FileName { get { return Path.Combine(directory, "planner.json"); } }
         string KeyPath { get { return Path.Combine(directory, "openai.bin"); } }
         public bool HasSavedKey { get { return File.Exists(KeyPath); } }
+        public bool HasPlanner { get { return File.Exists(FileName); } }
 
         public LocalStore(string path)
         {
@@ -147,7 +187,7 @@ namespace DayDayUP
 
         public Planner Load()
         {
-            if (!File.Exists(FileName)) return new Planner();
+            if (!HasPlanner) return new Planner();
             var data = Json().Deserialize<Planner>(File.ReadAllText(FileName));
             if (data == null || data.Edits == null || data.Exercises == null || data.News == null)
                 throw new InvalidDataException("日程文件不完整，请检查 planner.json。");
