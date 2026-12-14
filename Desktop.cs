@@ -346,9 +346,7 @@ namespace DayDayUP
             heading.VerticalAlignment = VerticalAlignment.Top;
             heading.Height = 27;
             var brand = Horizontal();
-            var logo = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(tray.Icon.Handle,
-                Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            brand.Children.Add(new Image { Source = logo, Width = 22, Height = 22 });
+            brand.Children.Add(Symbol("M2 15 L8 5 L14 15 M12 12 L15 8 L19 15", 18, "#205989", 2.1));
             brand.Children.Add(Label("DayDayUP", 12.5, "#22537B", true, 5));
             Add(heading, brand);
             pinButton = Tool(Pin, "切换置顶", () => {
