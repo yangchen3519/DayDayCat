@@ -238,7 +238,7 @@ namespace DayDayUP
         {
             int columns = view == 0 ? 1 : 7;
             int selectedIndex = WeekIndex(selected);
-            double available = Width - 24 - 16 - 20 - Gutter;
+            double available = Width - 24 - 16 - 10 - SystemParameters.VerticalScrollBarWidth - Gutter;
             double width = Math.Floor(available / columns);
             const double height = 24 * Hour + 17;
             var grid = new Canvas { Height = height, Background = TimeScale(available, height), ClipToBounds = true };
@@ -310,6 +310,14 @@ namespace DayDayUP
                 lanes.Add(lane);
             }
             double slot = width / ends.Count;
+            // If the lanes cannot fit a readable title, expose the entire group in a list.
+            if (ends.Count > 1 && slot < 80)
+            {
+                int from = events[0].Start, to = ends.Max();
+                var summary = OverlapButton(events, width - 3, Math.Max(10, (to - from) * Hour / 60 - 3));
+                At(column, summary, 1, Math.Min(column.Height - summary.Height, from * Hour / 60 + 9));
+                return;
+            }
             for (int i = 0; i < events.Count; i++)
             {
                 var item = events[i];
@@ -317,6 +325,46 @@ namespace DayDayUP
                 var block = EventButton(item, Math.Max(4, slot - 3), Math.Max(10, h - 3));
                 At(column, block, lanes[i] * slot + 1, Math.Min(column.Height - block.Height, item.Start * Hour / 60 + 9));
             }
+        }
+
+        Button OverlapButton(List<Appointment> entries, double width, double height)
+        {
+            var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var count = Label(entries.Count + " 项", width < 80 ? 11.5 : 13, Blue, true);
+            count.HorizontalAlignment = HorizontalAlignment.Center;
+            body.Children.Add(count);
+            if (width < 80 && height >= 30)
+            {
+                var markers = Horizontal();
+                markers.HorizontalAlignment = HorizontalAlignment.Center;
+                markers.Margin = new Thickness(0, 3, 0, 0);
+                foreach (var item in entries.Take(4))
+                    markers.Children.Add(new Shape.Ellipse { Width = 5, Height = 5, Margin = new Thickness(1, 0, 1, 0),
+                        Fill = Paint(TagColors[TagIndex(item.Tag)]) });
+                body.Children.Add(markers);
+            }
+            else if (width >= 80 && height >= 44)
+            {
+                var titles = Label(String.Join(" · ", entries.Take(4).Select(e => e.Title)), 12, Ink);
+                titles.Margin = new Thickness(10, 3, 10, 0);
+                titles.HorizontalAlignment = HorizontalAlignment.Center;
+                body.Children.Add(titles);
+            }
+            string hint = String.Join("\n", entries.Take(5).Select(e =>
+                Planner.Time(e.Start) + " – " + Planner.Time(e.End) + "  " + e.Title));
+            var card = Clickable(body, () => OverlapList(entries), hint + "\n点击查看全部，拖动新建日程");
+            card.Tag = entries;
+            card.Background = Paint(Pale);
+            card.Width = width;
+            card.Height = height;
+            card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            return card;
+        }
+
+        Button AddAtSameTime(Appointment item, string color)
+        {
+            return Tool(Plus, "在同一时段新建日程",
+                () => NewEntry(Planner.Day(item.Date), item.Start, item.End), color, 17);
         }
 
         Grid EventButton(Appointment item, double width, double height)
@@ -339,7 +387,7 @@ namespace DayDayUP
             else
             {
                 body.Children.Add(stripe);
-                var copy = new StackPanel { Margin = new Thickness(15, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                var copy = new StackPanel { Margin = new Thickness(width < 128 ? 10 : 15, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
                 if (height >= 44)
                 {
                     var info = Horizontal();
@@ -349,17 +397,19 @@ namespace DayDayUP
                         info.Children.Add(Label(item.IsTraining ? "面试训练" : item.Tag, 11.8, color, true, 5));
                         info.Children.Add(Label("·", 13, color, false, 7));
                     }
-                    info.Children.Add(Label(times, 12, color, false, width < 216 ? 0 : 7));
+                    info.Children.Add(Label(times, width < 128 ? 11 : 12, color, false, width < 216 ? 0 : 7));
                     info.Margin = new Thickness(0, 0, 0, height > 53 ? 4 : 0);
                     copy.Children.Add(info);
                 }
-                var name = Label(title, height < 30 ? 11.5 : 14.5, Ink, true);
+                var name = Label(title, height < 30 ? 11.5 : width < 216 ? 13 : 14.5, Ink, true);
                 if (data.Completed.Contains(item.Id)) name.TextDecorations = TextDecorations.Strikethrough;
                 copy.Children.Add(name);
                 body.Children.Add(copy);
             }
             var card = Clickable(body, () => { if (item.IsTraining) Practice(item); else Editor(item); },
-                title + "\n" + times + " · " + item.Tag + (item.IsTraining ? "\n点击练习，右键编辑日程" : ""));
+                title + "\n" + times + " · " + item.Tag + (item.IsTraining ? "\n点击练习，右键编辑日程" : "") +
+                "\n上下拖动可新建重叠日程");
+            card.Tag = item;
             card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             card.VerticalContentAlignment = VerticalAlignment.Stretch;
             card.Background = Paint(TagFills[index]);
@@ -371,11 +421,12 @@ namespace DayDayUP
                 var actions = Horizontal();
                 actions.HorizontalAlignment = HorizontalAlignment.Right;
                 actions.Margin = new Thickness(0, 0, 5, 0);
+                if (width >= 216) actions.Children.Add(AddAtSameTime(item, color));
                 if (item.IsTraining && width > 240)
                     actions.Children.Add(Tool(Edit, "编辑面试日程", () => Editor(item), color, 16));
                 bool done = data.Completed.Contains(item.Id);
                 string circle = "M10 2 A8 8 0 1 1 9.99 2 Z";
-                actions.Children.Add(Tool(done ? circle + " M6 10 L9 13 L14 7" : circle, done ? "撤销完成" : "标记完成，当天按时完成可得一份猫粮",
+                actions.Children.Add(Tool(done ? circle + " M6 10 L9 13 L14 7" : circle, done ? "撤销完成" : "标记完成，日程当天可得一份猫粮",
                     () => ToggleDone(item), color, 19));
                 body.Margin = new Thickness(0, 0, actions.Children.Count * 27 + 4, 0);
                 frame.Children.Add(actions);
@@ -412,7 +463,7 @@ namespace DayDayUP
                 previousEnd = end;
                 preview.Height = (end - start) * Hour / 60;
                 Canvas.SetTop(preview, start * Hour / 60 + 8);
-                ((TextBlock)preview.Child).Text = Planner.Time(start) + " – " + Planner.Time(end);
+                ((TextBlock)preview.Child).Text = Planner.Time(start) + (column.Width < 80 ? "\n" : " – ") + Planner.Time(end);
             };
             EventHandler edgeScroll = delegate {
                 if (Math.Abs(Mouse.GetPosition(column).Y - anchorY) < SystemParameters.MinimumVerticalDragDistance) return;
@@ -421,10 +472,9 @@ namespace DayDayUP
                 if (y > timeline.ViewportHeight - 12) timeline.ScrollToVerticalOffset(timeline.VerticalOffset + 5);
                 update();
             };
-            column.MouseLeftButtonDown += (o, e) => {
-                if (selectingTime || !column.CaptureMouse()) return;
+            Func<bool> begin = () => {
+                if (selectingTime || !column.CaptureMouse()) return false;
                 selectingTime = true;
-                anchorY = e.GetPosition(column).Y;
                 if (preview == null)
                     preview = new Border { Background = Paint("#DEDEEDFF"), CornerRadius = new CornerRadius(7),
                         Width = column.Width, BorderBrush = Paint(Blue), BorderThickness = new Thickness(1),
@@ -433,7 +483,20 @@ namespace DayDayUP
                 scrollTimer.Tick += edgeScroll;
                 scrollTimer.Start();
                 update();
-                e.Handled = true;
+                return true;
+            };
+            // Button captures the press. Leave clicks and action icons alone, but
+            // transfer a vertical drag on a card to the same selector as empty time.
+            column.PreviewMouseLeftButtonDown += (o, e) => {
+                if (!selectingTime) anchorY = e.GetPosition(column).Y;
+            };
+            column.MouseLeftButtonDown += (o, e) => { e.Handled = begin(); };
+            column.PreviewMouseMove += (o, e) => {
+                if (selectingTime || e.LeftButton != MouseButtonState.Pressed) return;
+                var card = Mouse.Captured as Button;
+                if (card == null || !(card.Tag is Appointment || card.Tag is List<Appointment>)) return;
+                if (Math.Abs(e.GetPosition(column).Y - anchorY) >= SystemParameters.MinimumVerticalDragDistance)
+                    e.Handled = begin();
             };
             column.LostMouseCapture += delegate {
                 if (preview == null || preview.Parent != column) return;

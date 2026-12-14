@@ -162,7 +162,7 @@ namespace DayDayUP
             line.Children.Add(Symbol("M2 9 H18 L15 16 H5 Z M5 9 Q5 5 8 6 Q10 2 13 6 Q16 5 16 9", 16, Blue));
             line.Children.Add(Label("× " + data.Food, 12, Ink, true, 4));
             bowl.Content = line;
-            bowl.ToolTip = data.Food == 0 ? "按时完成一项日程，可获得一份猫粮" : "投喂一份猫粮";
+            bowl.ToolTip = data.Food == 0 ? "勾选今天完成的日程，可获得一份猫粮" : "投喂一份猫粮 · 现有 " + data.Food + " 份";
             bowl.IsEnabled = !eating;
         }
 
@@ -174,7 +174,11 @@ namespace DayDayUP
             DrawCalendar(null, true);
             UpdateBowl();
             if (reward && !eating && kitten != null) Pose(2, 1300);
-            if (saved) Notify(reward ? "按时完成，猫粮 +1  ·  点食碗投喂" : done ? "已标记完成" : "已撤销完成");
+            if (!saved) return;
+            if (reward) Notify("猫粮 +1  ·  现有 " + data.Food + " 份，点击食碗投喂");
+            else if (!done) Notify("已撤销完成");
+            else if (data.Rewarded.Contains(item.Id)) Notify("已完成 · 这项日程已领过猫粮");
+            else Notify("已完成 · 只有日程当天打勾才会发放猫粮");
         }
 
         void Feed()
@@ -183,7 +187,7 @@ namespace DayDayUP
             if (data.Food < 1)
             {
                 if (!IsVisible) { PositionAgenda(); Restore(); }
-                Notify("当天在日程结束前打勾，就能获得一份猫粮。");
+                Notify("勾选今天完成的日程，每项可得一份猫粮。");
                 return;
             }
             data.Food--;

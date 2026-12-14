@@ -40,6 +40,7 @@ namespace DayDayUP
         public double? Left, Top;
         public double? CatLeft, CatTop;
         public int Food;
+        public bool DailyRewardsMigrated;
         public List<string> Completed = new List<string>();
         public List<string> Rewarded = new List<string>();
         public string Model = "gpt-5.4-mini";
@@ -131,11 +132,28 @@ namespace DayDayUP
         {
             if (Completed.Remove(item.Id)) return false;
             Completed.Add(item.Id);
-            if (Key(now) != item.Date || now.TimeOfDay.TotalMinutes > item.End || Rewarded.Contains(item.Id))
-                return false;
-            Rewarded.Add(item.Id);
+            return item.Date == Key(now) && GrantFood(item.Id);
+        }
+
+        bool GrantFood(string id)
+        {
+            if (Rewarded.Contains(id)) return false;
+            Rewarded.Add(id);
             Food++;
             return true;
+        }
+
+        // Old versions only rewarded on-time check-offs. Reconcile today's existing
+        // checkmarks once, so checking off a future date never pays on a later launch.
+        public int MigrateDailyRewards(DateTime today)
+        {
+            if (DailyRewardsMigrated) return 0;
+            int before = Food;
+            if (Completed.Count > 0)
+                foreach (var item in On(today))
+                    if (Completed.Contains(item.Id)) GrantFood(item.Id);
+            DailyRewardsMigrated = true;
+            return Food - before;
         }
 
         public static List<Article> ReadingList()

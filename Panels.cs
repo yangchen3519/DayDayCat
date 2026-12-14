@@ -108,6 +108,31 @@ namespace DayDayUP
                 Start = start, End = end, Title = "", Tag = Tags[0], Notes = "" }, true);
         }
 
+        void OverlapList(List<Appointment> entries)
+        {
+            var date = Planner.Day(entries[0].Date);
+            var main = OpenPage(date.ToString("M 月 d 日") + " · " + entries.Count + " 项日程", "overlaps");
+            foreach (var item in entries)
+            {
+                int tag = TagIndex(item.Tag);
+                string color = TagColors[tag];
+                var row = Row(-1, 31, 31);
+                var text = new StackPanel { Margin = new Thickness(12, 9, 5, 9) };
+                text.Children.Add(Label(Planner.Time(item.Start) + " – " + Planner.Time(item.End) + "  ·  " + item.Tag, 12, color));
+                var name = Paragraph(item.Title, 14);
+                name.FontWeight = FontWeights.SemiBold;
+                if (data.Completed.Contains(item.Id)) name.TextDecorations = TextDecorations.Strikethrough;
+                text.Children.Add(name);
+                var open = Clickable(text, () => { if (item.IsTraining) Practice(item); else Editor(item); });
+                open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                Add(row, open);
+                Add(row, AddAtSameTime(item, color), 1);
+                Add(row, Tool(Edit, "编辑日程", () => Editor(item), color, 16), 2);
+                main.Children.Add(new Border { Background = Paint(TagFills[tag]), CornerRadius = new CornerRadius(9),
+                    Child = row, Margin = new Thickness(0, 0, 0, 9), Padding = new Thickness(0, 0, 6, 0) });
+            }
+        }
+
         ComboBox TimePicker(int minute, bool ending)
         {
             var picker = new ComboBox { Style = (Style)Resources["TimePicker"], SelectedValuePath = "Tag" };
@@ -193,7 +218,7 @@ namespace DayDayUP
                 Save();
                 ClosePage();
                 selected = date;
-                view = 0;
+                if (view != 1) view = 0;
                 DrawCalendar(from);
             }, White, Blue);
             if (isNew) Actions(main, TextButton("取消", ClosePage), save);
@@ -228,7 +253,7 @@ namespace DayDayUP
                 Foreground = Paint(Ink), Margin = new Thickness(0, 17, 0, 8) };
             main.Children.Add(auto);
             main.Children.Add(Paragraph("组件运行时每天检查一次，错过后在下次启动时生成。日报调用联网搜索，训练会发送题目、作答和近期学习要点。调用使用 OpenAI API 额度。", 12.5, Muted));
-            Section(main, "桌面三花", "单击小猫开关日程，拖动换位置，右键摸摸。当天在结束时间前打勾可得一份猫粮，每项限一次。点击食碗投喂。");
+            Section(main, "桌面三花", "单击小猫开关日程，拖动换位置，右键摸摸。日程当天打勾就能获得一份猫粮，每项限一次。点击食碗投喂。");
             var buttons = new List<Button>();
             if (store.HasSavedKey) buttons.Add(TextButton("移除密钥", () => {
                 if (Busy()) return;

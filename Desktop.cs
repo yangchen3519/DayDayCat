@@ -217,13 +217,17 @@ namespace DayDayUP
 
         public void Start()
         {
+            if (!data.DailyRewardsMigrated)
+            {
+                int granted = data.MigrateDailyRewards(today);
+                if (Save() && granted > 0) Notify("已为今天完成的日程补发 " + granted + " 份猫粮，现有 " + data.Food + " 份");
+            }
             StartTray();
             StartCat();
             ActivateExisting();
             timer.Interval = TimeSpan.FromSeconds(30);
             timer.Tick += delegate { Tick(); };
             timer.Start();
-            if (!store.HasPlanner) Save();
             Daily();
             if (keyError != null) Notify(keyError);
         }
@@ -342,7 +346,9 @@ namespace DayDayUP
             heading.VerticalAlignment = VerticalAlignment.Top;
             heading.Height = 27;
             var brand = Horizontal();
-            brand.Children.Add(Symbol("M2 15 L8 5 L14 15 M12 12 L15 8 L19 15", 18, "#205989", 2.1));
+            var logo = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(tray.Icon.Handle,
+                Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            brand.Children.Add(new Image { Source = logo, Width = 22, Height = 22 });
             brand.Children.Add(Label("DayDayUP", 12.5, "#22537B", true, 5));
             Add(heading, brand);
             pinButton = Tool(Pin, "切换置顶", () => {
