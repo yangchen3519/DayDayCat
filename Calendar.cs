@@ -1,0 +1,398 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Shape = System.Windows.Shapes;
+
+namespace DayDayUP
+{
+    public partial class Widget
+    {
+        static readonly string[] Views = { "日", "周", "月", "年" };
+        static readonly string[] Tags = { "课题组", "公司", "运动", "聚会", "面试" };
+        static readonly string[] TagColors = { "#8851BC", "#197D76", "#AB611E", "#C04B77", "#246AC3" };
+        static readonly string[] TagFills = { "#F4EDFC", "#E5F6F2", "#FFF2DF", "#FCEBF1", "#E9F3FF" };
+        const double Hour = 74;
+        const double Gutter = 49;
+        const string Days = "一二三四五六日";
+        Border nowMark;
+        ScrollViewer timeline;
+        int dragOrigin = -1;
+        readonly DispatcherTimer scrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+
+        static int WeekIndex(DateTime date) { return ((int)date.DayOfWeek + 6) % 7; }
+        static int TagIndex(string tag) { return Math.Max(0, Array.IndexOf(Tags, tag)); }
+
+        void Pick(DateTime date, int nextView = 0)
+        {
+            selected = date.Date;
+            view = nextView;
+            DrawCalendar();
+        }
+
+        void Navigate(int direction)
+        {
+            if (view == 0) Pick(selected.AddDays(direction));
+            else if (view == 1) Pick(selected.AddDays(direction * 7), 1);
+            else Pick(selected.AddMonths(view == 2 ? direction : direction * 12), view);
+        }
+
+        void DrawCalendar(int? focus = null, bool keepScroll = false)
+        {
+            if (dragOrigin >= 0) return;
+            double offset = keepScroll && timeline != null && timeline.ExtentHeight > 0 ? timeline.VerticalOffset : -1;
+            timeline = null;
+            nowMark = null;
+            calendar.Children.Clear();
+            calendar.RowDefinitions.Clear();
+            var monday = selected.AddDays(-WeekIndex(selected));
+            number.Text = selected.ToString("dd");
+            weekday.Text = "星期" + Days[WeekIndex(selected)];
+            dateContext.Text = selected.ToString("yyyy 年 M 月");
+            if (view == 1)
+            {
+                number.Text = monday.ToString("dd");
+                weekday.Text = "至 " + monday.AddDays(6).ToString("M 月 d 日");
+                dateContext.Text = monday.ToString("yyyy 年 M 月");
+            }
+            if (view == 2)
+            {
+                number.Text = selected.ToString("MM");
+                weekday.Text = "月";
+                dateContext.Text = selected.ToString("yyyy 年");
+            }
+            if (view == 3)
+            {
+                number.Text = selected.ToString("yyyy");
+                weekday.Text = "年";
+                dateContext.Text = "";
+            }
+
+            Rows(calendar, 51, view < 2 ? 54 : 0, -1);
+            var nav = Row(27, 46, 27, -1, 144, 14, 29);
+            nav.Margin = new Thickness(12, 0, 18, 0);
+            Add(nav, Tool(Back, "上一" + Views[view], () => Navigate(-1)));
+            Add(nav, Clickable(Label("今天", 13, Ink, true), () => Pick(today)), 1);
+            Add(nav, Tool(Forward, "下一" + Views[view], () => Navigate(1)), 2);
+            var tabs = new UniformGrid { Rows = 1, Columns = 4 };
+            for (int i = 0; i < 4; i++)
+            {
+                int target = i;
+                var tab = Clickable(Label(Views[i], 12.5, i == view ? Blue : Muted, i == view),
+                    () => Pick(selected, target), Views[i] + "视图");
+                if (i == view) tab.Background = Brushes.White;
+                tabs.Children.Add(tab);
+            }
+            Add(nav, new Border { Background = Paint("#F0F4F9"), CornerRadius = new CornerRadius(10),
+                Child = tabs, Padding = new Thickness(3), Height = 31 }, 4);
+            var create = Tool(Plus, "新建日程", () => {
+                int start = selected == today ? Math.Min(1410, ((int)DateTime.Now.TimeOfDay.TotalMinutes / 15 + 1) * 15) : 540;
+                NewEntry(selected, start, start + 30);
+            }, White, 21);
+            create.Width = create.Height = 29;
+            create.Background = Paint(Blue);
+            Add(nav, create, 6);
+            Add(calendar, nav);
+
+            if (view <= 1)
+            {
+                var strip = new UniformGrid { Rows = 1, Columns = 7, Margin = view == 0 ?
+                    new Thickness(14, 0, 14, 4) : new Thickness(16 + Gutter, 0, 20, 4) };
+                for (int i = 0; i < 7; i++)
+                {
+                    var date = monday.AddDays(i);
+                    strip.Children.Add(DateCell(date, true, false));
+                }
+                Add(calendar, strip, 0, 1);
+                DrawTimeline(view == 0 ? selected : monday, view == 0 ? 1 : 7, focus, offset);
+            }
+            else if (view == 2) Month();
+            else Year();
+        }
+
+        Button DateCell(DateTime date, bool strip, bool faded)
+        {
+            bool chosen = date == selected;
+            var content = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            if (strip)
+            {
+                var day = Label(Days[WeekIndex(date)].ToString(), 11.5, chosen ? Blue : Muted, chosen);
+                day.HorizontalAlignment = HorizontalAlignment.Center;
+                content.Children.Add(day);
+            }
+            var numberText = Label(date.Day.ToString(), strip ? 14 : 13,
+                chosen ? White : faded ? "#9DAEBE" : date == today ? Blue : Ink, chosen || strip);
+            numberText.HorizontalAlignment = HorizontalAlignment.Center;
+            content.Children.Add(new Border { CornerRadius = new CornerRadius(15),
+                Width = strip ? 28 : 25, Height = strip ? 28 : 25, Margin = new Thickness(0, strip ? 2 : 0, 0, 0),
+                Background = chosen ? Paint(Blue) : date == today ? Paint(Pale) : Brushes.Transparent, Child = numberText });
+            var markers = Horizontal();
+            markers.Height = 5;
+            markers.HorizontalAlignment = HorizontalAlignment.Center;
+            var entries = data.On(date);
+            foreach (var tag in entries.Where(e => !strip || !e.IsTraining).Select(e => e.Tag).Distinct().Take(4))
+                markers.Children.Add(new Shape.Ellipse { Width = 4, Height = 4, Margin = new Thickness(1, 0, 1, 0),
+                    Fill = Paint(TagColors[TagIndex(tag)]) });
+            content.Children.Add(markers);
+            return Clickable(content, () => Pick(date), date.ToString("M月d日") + " · " + entries.Count + " 项日程");
+        }
+
+        void Month()
+        {
+            var first = new DateTime(selected.Year, selected.Month, 1);
+            int count = DateTime.DaysInMonth(first.Year, first.Month);
+            int cells = (WeekIndex(first) + count + 6) / 7 * 7;
+            var days = new UniformGrid { Columns = 7, Rows = 1 + cells / 7, Margin = new Thickness(14, 0, 14, 8),
+                MinHeight = (1 + cells / 7) * 32 };
+            foreach (char c in Days)
+            {
+                var day = Label(c.ToString(), 12, Muted);
+                day.HorizontalAlignment = HorizontalAlignment.Center;
+                days.Children.Add(day);
+            }
+            for (int i = 0; i < cells; i++)
+            {
+                var date = first.AddDays(i - WeekIndex(first));
+                days.Children.Add(DateCell(date, false, date.Month != selected.Month));
+            }
+            Add(calendar, Scroller(days), 0, 2);
+        }
+
+        void Year()
+        {
+            var months = new UniformGrid { Columns = 3, Rows = 4, Margin = new Thickness(14, 0, 14, 10), MinHeight = 216 };
+            for (int i = 1; i <= 12; i++)
+            {
+                var first = new DateTime(selected.Year, i, 1);
+                var items = Enumerable.Range(0, DateTime.DaysInMonth(selected.Year, i))
+                    .SelectMany(day => data.On(first.AddDays(day))).ToList();
+                var stack = new StackPanel();
+                bool current = today.Month == i && today.Year == first.Year;
+                stack.Children.Add(Label(i + " 月", 14, current ? Blue : Ink, true));
+                stack.Children.Add(Label(items.Count + " 项日程", 11, Muted));
+                var month = Clickable(stack, () => Pick(first, 2));
+                month.Margin = new Thickness(3);
+                month.Background = Paint(current ? Pale : Quiet);
+                months.Children.Add(month);
+            }
+            Add(calendar, Scroller(months), 0, 2);
+        }
+
+        static ScrollViewer Scroller(UIElement content)
+        {
+            return new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, PanningMode = PanningMode.VerticalOnly };
+        }
+
+        void DrawTimeline(DateTime start, int columns, int? focus, double offset)
+        {
+            double width = Math.Floor((Width - 24 - 16 - 20 - Gutter) / columns);
+            var grid = new Canvas { Height = 24 * Hour, Background = Brushes.Transparent, ClipToBounds = true };
+            timeline = Scroller(grid);
+            timeline.Margin = new Thickness(16, 7, 10, 8);
+            timeline.VerticalScrollBarVisibility = ScrollBarVisibility.Visible;
+            Add(calendar, timeline, 0, 2);
+            for (int i = 0; i < 24; i++)
+            {
+                var label = Label(Planner.Time(i * 60), 11.5, Muted);
+                At(grid, label, 0, i * Hour + 1);
+                At(grid, new Border { Width = width * columns, Height = 1, Background = Paint(Rule) }, Gutter, i * Hour + 8);
+                At(grid, new Border { Width = width * columns, Height = 1, Background = Paint("#F3F6FA") }, Gutter, (i + .5) * Hour + 8);
+            }
+            var all = new List<Appointment>();
+            for (int i = 0; i < columns; i++)
+            {
+                var day = start.AddDays(i);
+                var entries = data.On(day);
+                all.AddRange(entries);
+                var column = new Canvas { Width = width, Height = grid.Height, Background = Brushes.Transparent,
+                    Cursor = Cursors.Cross, ClipToBounds = true };
+                At(grid, column, Gutter + width * i, 0);
+                if (columns > 1) At(column, new Border { Height = grid.Height, Width = 1, Background = Paint(Rule) }, 0, 0);
+                if (day == today)
+                {
+                    nowMark = new Border { Height = 1, Width = width, Background = Paint("#EE8868"), IsHitTestVisible = false };
+                    At(column, nowMark, 0, 0);
+                    UpdateLine();
+                }
+                BindDrag(column, day);
+                foreach (var group in Clusters(entries)) PlaceGroup(column, group, width);
+            }
+            var first = all.OrderByDescending(e => e.Date == Planner.Key(selected)).ThenBy(e => e.Start).FirstOrDefault();
+            int minute = focus ?? (first == null ? 540 : first.Start);
+            timeline.ScrollToVerticalOffset(offset >= 0 ? offset : Math.Max(0, minute * Hour / 60 - 41));
+        }
+
+        static void At(Canvas canvas, UIElement control, double left, double top)
+        {
+            Canvas.SetLeft(control, left);
+            Canvas.SetTop(control, top);
+            canvas.Children.Add(control);
+        }
+
+        void UpdateLine() { Canvas.SetTop(nowMark, DateTime.Now.TimeOfDay.TotalMinutes * Hour / 60 + 8); }
+
+        // Once a cluster ends, appointments can occupy the entire column again.
+        static IEnumerable<List<Appointment>> Clusters(List<Appointment> events)
+        {
+            int end = 0;
+            var group = new List<Appointment>();
+            foreach (var entry in events)
+            {
+                if (entry.Start >= end && group.Count > 0)
+                {
+                    yield return group;
+                    group = new List<Appointment>();
+                }
+                group.Add(entry);
+                end = Math.Max(end, entry.End);
+            }
+            if (group.Count > 0) yield return group;
+        }
+
+        void PlaceGroup(Canvas column, List<Appointment> events, double width)
+        {
+            var ends = new List<int>();
+            var lanes = new List<int>();
+            foreach (var entry in events)
+            {
+                int lane = ends.FindIndex(end => end <= entry.Start);
+                if (lane == -1) { lane = ends.Count; ends.Add(entry.End); }
+                else ends[lane] = entry.End;
+                lanes.Add(lane);
+            }
+            double slot = width / ends.Count;
+            for (int i = 0; i < events.Count; i++)
+            {
+                var item = events[i];
+                double h = (item.End - item.Start) * Hour / 60;
+                var block = EventButton(item, Math.Max(4, slot - 3), Math.Max(10, h - 3));
+                At(column, block, lanes[i] * slot + 1, Math.Min(column.Height - block.Height, item.Start * Hour / 60 + 9));
+            }
+        }
+
+        Grid EventButton(Appointment item, double width, double height)
+        {
+            int index = TagIndex(item.Tag);
+            string color = TagColors[index];
+            string times = Planner.Time(item.Start) + " – " + Planner.Time(item.End);
+            string title = item.Title;
+            if (item.IsTraining && generating.Contains(item.Id)) title = "正在生成面试题…";
+            var body = new Grid { ClipToBounds = true };
+            var stripe = new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Paint(color),
+                Margin = new Thickness(4, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+            if (width < 80)
+            {
+                var mini = Label(title, 11, color, true);
+                mini.TextWrapping = TextWrapping.Wrap;
+                mini.Margin = new Thickness(2, 1, 2, 1);
+                body.Children.Add(mini);
+            }
+            else
+            {
+                body.Children.Add(stripe);
+                var copy = new StackPanel { Margin = new Thickness(15, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                if (height >= 44)
+                {
+                    var info = Horizontal();
+                    if (width >= 216)
+                    {
+                        info.Children.Add(Symbol(item.IsTraining ? Cap : Paper, 16, color));
+                        info.Children.Add(Label(item.IsTraining ? "面试训练" : item.Tag, 11.8, color, true, 5));
+                        info.Children.Add(Label("·", 13, color, false, 7));
+                    }
+                    info.Children.Add(Label(times, 12, color, false, width < 216 ? 0 : 7));
+                    info.Margin = new Thickness(0, 0, 0, height > 53 ? 4 : 0);
+                    copy.Children.Add(info);
+                }
+                var name = Label(title, height < 30 ? 11.5 : 14.5, Ink, true);
+                if (data.Completed.Contains(item.Id)) name.TextDecorations = TextDecorations.Strikethrough;
+                copy.Children.Add(name);
+                body.Children.Add(copy);
+            }
+            var card = Clickable(body, () => { if (item.IsTraining) Practice(item); else Editor(item); },
+                title + "\n" + times + " · " + item.Tag + (item.IsTraining ? "\n点击练习，右键编辑日程" : ""));
+            card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            card.VerticalContentAlignment = VerticalAlignment.Stretch;
+            card.Background = Paint(TagFills[index]);
+            card.MouseRightButtonUp += (o, e) => { e.Handled = true; Editor(item); };
+            var frame = new Grid { Width = width, Height = height, Cursor = Cursors.Arrow };
+            frame.Children.Add(card);
+            if (width > 128 && height > 24)
+            {
+                var actions = Horizontal();
+                actions.HorizontalAlignment = HorizontalAlignment.Right;
+                actions.Margin = new Thickness(0, 0, 5, 0);
+                if (item.IsTraining && width > 240)
+                    actions.Children.Add(Tool(Edit, "编辑面试日程", () => Editor(item), color, 16));
+                bool done = data.Completed.Contains(item.Id);
+                string circle = "M10 2 A8 8 0 1 1 9.99 2 Z";
+                actions.Children.Add(Tool(done ? circle + " M6 10 L9 13 L14 7" : circle, done ? "撤销完成" : "标记完成，当天按时完成可得一份猫粮",
+                    () => ToggleDone(item), color, 19));
+                body.Margin = new Thickness(0, 0, actions.Children.Count * 27 + 4, 0);
+                frame.Children.Add(actions);
+            }
+            return frame;
+        }
+
+        static int Slot(double y)
+        {
+            return Math.Max(0, Math.Min(1440, (int)Math.Round((y - 8) / Hour * 4) * 15));
+        }
+
+        static void Range(int origin, int current, out int from, out int to)
+        {
+            from = Math.Min(1425, Math.Min(origin, current));
+            to = origin == current ? Math.Min(1440, from + 30) : Math.Min(1440, Math.Max(origin, current));
+        }
+
+        void BindDrag(Canvas column, DateTime date)
+        {
+            var previewText = Label("", 11.5, Blue, true, 5);
+            var preview = new Border { Background = Paint("#DEDEEDFF"), CornerRadius = new CornerRadius(7), Width = column.Width,
+                BorderBrush = Paint(Blue), BorderThickness = new Thickness(1), IsHitTestVisible = false, Child = previewText };
+            Action update = () => {
+                int start, end;
+                Range(dragOrigin, Slot(Mouse.GetPosition(column).Y), out start, out end);
+                preview.Height = (end - start) * Hour / 60;
+                Canvas.SetTop(preview, start * Hour / 60 + 8);
+                previewText.Text = Planner.Time(start) + " – " + Planner.Time(end);
+            };
+            EventHandler edgeScroll = delegate {
+                double y = Mouse.GetPosition(timeline).Y;
+                if (y < 12) timeline.ScrollToVerticalOffset(timeline.VerticalOffset - 5);
+                if (y > timeline.ViewportHeight - 12) timeline.ScrollToVerticalOffset(timeline.VerticalOffset + 5);
+                update();
+            };
+            column.MouseLeftButtonDown += (o, e) => {
+                if (dragOrigin >= 0 || !column.CaptureMouse()) return;
+                dragOrigin = Slot(e.GetPosition(column).Y);
+                column.Children.Add(preview);
+                scrollTimer.Tick += edgeScroll;
+                scrollTimer.Start();
+                update();
+                e.Handled = true;
+            };
+            column.LostMouseCapture += delegate {
+                if (!column.Children.Contains(preview)) return;
+                scrollTimer.Stop();
+                scrollTimer.Tick -= edgeScroll;
+                dragOrigin = -1;
+                column.Children.Remove(preview);
+            };
+            column.MouseLeftButtonUp += (o, e) => {
+                if (dragOrigin < 0 || !column.IsMouseCaptured) return;
+                int start, end;
+                Range(dragOrigin, Slot(e.GetPosition(column).Y), out start, out end);
+                column.ReleaseMouseCapture();
+                e.Handled = true;
+                NewEntry(date, start, end);
+            };
+        }
+    }
+}
