@@ -7,8 +7,10 @@ set "target=/target:winexe /out:DayDayCat.exe"
 if /i "%~1"=="staged" set "target=/target:winexe /out:DayDayCat.next.exe"
 if /i "%~1"=="test" set "target=/target:exe /out:tests\WidgetChecks.exe /main:DayDayCat.Widget tests\WidgetChecks.cs"
 set "films="
+set "assets=Films"
+if /i "%~2"=="illustrated" set "assets=IllustratedFilms"
 for %%D in (Calico Ragdoll Siamese Tabby Blue Ginger Tuxedo Black Bangs) do (
-  for %%G in (Blink Pet Eat Wand Ball Stretch Wash Nap Knock) do set "films=!films! /resource:Films\%%D\%%G.gif,%%D.%%G.gif"
+  for %%G in (Blink Pet Eat Wand Ball Stretch Wash Nap Knock) do set "films=!films! /resource:!assets!\%%D\%%G.gif,%%D.%%G.gif"
 )
 "%fx%\csc.exe" /nologo %target% /platform:anycpu /optimize+ /codepage:65001 ^
   /win32icon:DayDayCat.ico /resource:Alpine.png /resource:Theme.xaml !films! ^

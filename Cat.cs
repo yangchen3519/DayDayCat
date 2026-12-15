@@ -23,6 +23,8 @@ namespace DayDayCat
         const string CatHint = "单击开关日程 · 拖动移动 · 右键摸摸 · 中键玩逗猫棒";
         Appointment deadline;
         bool eating { get { return activity == Activity.Eat || queued == Activity.Eat; } }
+        double CatInsetX { get { return (cat.Width-142)/2; } }
+        double CatInsetY { get { return cat.Height-152; } }
 
         void StartCat()
         {
@@ -42,8 +44,25 @@ namespace DayDayCat
                 cat.Left = desktop.Right - 151;
                 cat.Top = desktop.Bottom - 164;
             }
+            // Stored positions refer to the idle footprint, including when a
+            // larger full-body clip is playing. Reserve headroom only once.
+            using (var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Calico.Ball.gif"))
+            {
+                stream.Position = 6;
+                int width = stream.ReadByte()+256*stream.ReadByte();
+                int height = stream.ReadByte()+256*stream.ReadByte();
+                if (width > 213)
+                {
+                    cat.Width = width;
+                    cat.Height = height+26;
+                    cat.Left -= CatInsetX;
+                    cat.Top -= CatInsetY;
+                    if (!data.CatLeft.HasValue) cat.Left = desktop.Right - width - 10;
+                }
+            }
             kitten = new Image {
-                Width = 142, Height = 126, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top,
+                Width = 142, Height = 126, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0,0,0,26),
                 ToolTip = CatHint
             };
             RenderOptions.SetBitmapScalingMode(kitten, BitmapScalingMode.HighQuality);
@@ -85,8 +104,8 @@ namespace DayDayCat
                 kitten.ReleaseMouseCapture();
                 if (moved)
                 {
-                    data.CatLeft = cat.Left;
-                    data.CatTop = cat.Top;
+                    data.CatLeft = cat.Left + CatInsetX;
+                    data.CatTop = cat.Top + CatInsetY;
                     Save();
                     return;
                 }
@@ -141,8 +160,8 @@ namespace DayDayCat
                 var scale = source.CompositionTarget.TransformFromDevice;
                 area = new Rect(scale.Transform(new Point(pixels.Left, pixels.Top)), scale.Transform(new Point(pixels.Right, pixels.Bottom)));
             }
-            double left = cat.Left - Width + 8;
-            if (left < area.Left) left = cat.Left + cat.Width - 8;
+            double left = cat.Left + CatInsetX - Width + 8;
+            if (left < area.Left) left = cat.Left + cat.Width - CatInsetX - 8;
             Left = Math.Max(area.Left, Math.Min(left, area.Right - Width));
             Top = Math.Max(area.Top, Math.Min(cat.Top + cat.Height - fullHeight, area.Bottom - fullHeight));
         }

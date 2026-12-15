@@ -8,7 +8,7 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 ## 启动
 
-在 Windows 10 或 11 上可直接[下载 DayDayCat.exe](https://github.com/yangchen3519/DayDayCat/releases/latest/download/DayDayCat.exe)，双击运行。升级前请保存正在编辑的内容，从系统托盘退出旧版程序，再启动新版。[发布页](https://github.com/yangchen3519/DayDayCat/releases/latest)提供更新说明和 SHA-256 校验文件。
+支持 Windows 10 和 11。[发布页](https://github.com/yangchen3519/DayDayCat/releases/latest)提供已发布版本和 SHA-256 校验文件。体验主分支最新功能时，请按下文从源码编译。升级前请保存正在编辑的内容，从系统托盘退出旧版程序。
 
 从源码运行时，双击 `Start-DayDayCat.vbs`，首次运行会在项目目录生成 `DayDayCat.exe`。也可以运行 `build.cmd` 编译，之后双击 EXE。编译使用 Windows 自带的 .NET Framework 4.x C# 编译器和 WPF。程序运行所需的插画、猫和样式都嵌入 EXE。更新源码后请先退出组件，再运行 `build.cmd`。
 
@@ -53,10 +53,16 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 ## 动画与测试
 
-沿用 `Cats` 中九种小猫的原始照片素材，通过二维分层和中间帧绘制生成 `Films` 中的 81 段透明 GIF。每段均至少 24 帧。逗猫棒 128 帧、扑球 120 帧、敲碗 100 帧，每帧 30 毫秒。程序按需读取整段动图，播放结束后停止逐帧刷新。运行 `tools\make-films.cmd` 可以重新生成全部动画，也可以附加品种名，例如 `tools\make-films.cmd Calico`。直接编译程序无需重新生成动图。
+主分支默认嵌入 `Films` 中九种猫的 81 段透明 GIF。素材以原猫照片为参考，用 Wan 2.2 生成视频，经过剪辑、去绿幕、补帧和局部动作修正。猫和玩具在同一帧中，扑球时会预留跳跃空间，打盹时会模拟胸腹呼吸。程序按 60 fps 的时间线播放，后台解码并预载下一个动作，回到待机后停止逐帧刷新。独立 GIF 文件使用 20 毫秒帧间隔，直接打开时会慢一些。编译和播放无需模型服务或联网。
 
 运行 `tests\check.cmd` 检查日程、模型请求、设置、旧版迁移、自启开关、提醒与投喂，并用 WPF 离屏渲染九种小猫。测试使用临时数据、模拟模型接口和模拟启动项。可传入已存在的输出目录导出设置页、日历、各动作帧和动画预览。
 
 ## 给开发者的建议
 
 在「设置 → 桌面」点击「给开发者的建议」，或打开 [GitHub 建议表单](https://github.com/yangchen3519/DayDayCat/issues/new?template=feedback.yml)。登录 GitHub 后选择功能、填写建议并确认提交。内容会公开，GitHub 会将该条建议指派给开发者并发送通知。请勿填写密钥、私人日程或联系方式，截图请先遮挡敏感信息。
+
+## 动画制作工具
+
+保留了原始二维动画生成工具供对照。运行 `tools\make-films.cmd` 会把二维版本写入独立目录 `IllustratedFilms`，也可以指定单个品种，例如 `tools\make-films.cmd Calico`。生成全部品种后，运行 `build.cmd staged illustrated` 即可单独编译二维版，不会覆盖默认素材。
+
+视频处理工具使用 .NET Framework 和 FFmpeg。先将绿幕视频补帧至 60 fps，并导出 BGRA 原始帧。`tools/VideoFrames.cs` 将绿幕转成透明通道并导出逐帧 PNG。`tools/RestingClip.cs` 为睡姿增加呼吸周期。`tools/PackShot.cs` 将 PNG 序列按坐姿位置对齐，为桌面程序打包完整 GIF。抽帧和打包工具需要分别与 `tools/FilmGif.cs` 一起编译。原始视频和云端生成环境不随仓库分发。

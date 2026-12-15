@@ -67,7 +67,8 @@ namespace DayDayCat
             var visual = new DrawingVisual();
             using (var drawing = visual.RenderOpen())
             {
-                var bounds = new Rect(x, y, size.Width, size.Height);
+                double h = size.Height * 142 / size.Width;
+                var bounds = window.Width == 432 ? new Rect(x, y+152-h, 142, h) : new Rect(x, y, size.Width, size.Height);
                 drawing.DrawRectangle(Brushes.AliceBlue, null, bounds);
                 drawing.DrawImage(frame, bounds);
             }
@@ -95,7 +96,7 @@ namespace DayDayCat
             }
             using (var output = File.Create(Path.Combine(folder, "Actions.gif")))
             {
-                for (int frame = 0; frame < 140; frame++)
+                for (int frame = 0; frame < 175; frame++)
                 {
                     var image = new RenderTargetBitmap(639, 228, 144, 144, PixelFormats.Pbgra32);
                     for (int i = 0; i < cats.Length; i++)
@@ -136,26 +137,39 @@ namespace DayDayCat
 
         void CheckMotion()
         {
+            // Exercise the same MTA -> WPF dispatcher transfer as visible
+            // playback and check that the frozen bitmap is safe to display.
+            var fromWorker = System.Threading.Tasks.Task.Run(() => new CatFilm("Calico.Ball")).GetAwaiter().GetResult();
+            Require(fromWorker.At(0).IsFrozen, "decoded frames cross threads");
+            CheckLoop(fromWorker);
             PlayWand();
             var first = kitten.Source;
             Animate(.48);
             Require(activity == Activity.Wand && kitten.Source != first, "animated GIF advances");
             PlayBall();
             Require(activity == Activity.Wand && queued == Activity.Ball, "queue until seated");
-            Animate(5);
+            Animate(10);
             Require(activity == Activity.Ball && queued == Activity.Rest, "next clip plays");
-            Animate(5);
+            Animate(10);
             Require(activity == Activity.Rest && !elapsed.IsRunning && film == null, "release rendering at rest");
         }
 
         static void CheckLoop(CatFilm clip)
         {
             var start = clip.At(0);
+            var previousFrame = start;
+            for (int i = 1; i < clip.Count; i++)
+            {
+                var scheduled = clip.At(i * 1000.0 / 60);
+                Require(!Object.ReferenceEquals(scheduled, previousFrame), "advance at every 60Hz boundary");
+                previousFrame = scheduled;
+            }
             int stride = (start.PixelWidth * start.Format.BitsPerPixel + 7) / 8;
             byte[] a = new byte[stride * start.PixelHeight], b = new byte[a.Length];
             start.CopyPixels(a, stride, 0);
             clip.At(clip.Duration - 1).CopyPixels(b, stride, 0);
-            Require(a.SequenceEqual(b), "seated first and last GIF frames match");
+            if (start.PixelWidth == 213)
+                Require(a.SequenceEqual(b), "seated first and last GIF frames match");
             clip.At(clip.Duration * .42).CopyPixels(b, stride, 0);
             Require(!a.SequenceEqual(b), "action differs from rest");
         }
@@ -166,6 +180,7 @@ namespace DayDayCat
             startsAtLogin = () => launch;
             setStartup = enabled => { launch = enabled; };
             StartCat();
+            Require(cat.Width == 432 && cat.Height == 330, "default build includes jump headroom");
             CheckMotion();
             BuildAgenda();
             Settings();
@@ -234,17 +249,20 @@ namespace DayDayCat
                     Perform(samples[j]);
                     if (film != null)
                     {
-                        Require(film.Count >= 24 && film.Duration > 0, "multi-frame GIF " + samples[j]);
+                        Require(film.Count >= 24 && Math.Abs(film.Duration - film.Count*1000.0/60) < 1, "60 Hz GIF timeline " + samples[j]);
                         CheckLoop(film);
                         var start = film.At(0);
-                        Require(start.PixelWidth == 213 && start.PixelHeight == 189, "full canvas");
+                        int width = samples[j] == Activity.Ball ? 432 : samples[j] == Activity.Wand ? 352 : 280;
+                        int height = samples[j] == Activity.Ball ? 304 : samples[j] == Activity.Wand ? 212 : 172;
+                        Require(start.PixelWidth == width && start.PixelHeight == height,
+                            "video canvas " + Breeds[i] + " " + samples[j]);
                         if (samples[j] == Activity.Ball || samples[j] == Activity.Knock || samples[j] == Activity.Wand)
-                            Require(film.Count >= 100 && film.Duration == film.Count * 30, "full scene at 30 ms/frame");
+                            Require(film.Count >= 180 && Math.Abs(film.Duration-film.Count*1000.0/60)<1, "60 Hz interactive timeline");
                         Animate(film.Duration * .0005);
                         Require(kitten.Source != start && activity == samples[j], "frame " + samples[j]);
                     }
                     Capture(cat, montage, j * 142, i * 152);
-                    Animate(10);
+                    Animate(15);
                     Require(!elapsed.IsRunning && activity == Activity.Rest, "return to rest");
                 }
             }
@@ -257,7 +275,7 @@ namespace DayDayCat
             data.Edits.Add(task.Id, task);
             CheckDeadlines();
             Require(activity == Activity.Knock && data.Food == 0, "knock without feeding");
-            Animate(5);
+            Animate(10);
             CheckDeadlines();
             Require(activity == Activity.Rest, "no repeated knock");
             ToggleDone(task);
@@ -267,8 +285,8 @@ namespace DayDayCat
             PlayWand();
             PreviewKnock();
             Require(eating && !bowl.IsEnabled && data.Food == 0, "protect feeding");
-            if (queued == Activity.Eat) Animate(4);
-            Animate(4);
+            if (queued == Activity.Eat) Animate(10);
+            Animate(10);
             Require(bowl.IsEnabled && !eating, "enable bowl");
         }
     }

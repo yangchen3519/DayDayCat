@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
@@ -16,17 +17,15 @@ partial class CatFilms
     CatFilms(int breed)
     {
         id = breed;
-        folder = Path.Combine("Films", Breeds[id]);
+        folder = Path.Combine(Environment.GetEnvironmentVariable("FILM_OUTPUT") ?? "IllustratedFilms", Breeds[id]);
         Directory.CreateDirectory(folder);
         int group = id / 4 + 1, row = id % 4;
         using (var sheet = Sheet(Breeds[id]))
         {
             Cell("Sit", sheet, 3, 0);
             Cell("Blink", sheet, 3, 1, parts["Sit"]);
-            Cell("Pet", sheet, 3, 2, parts["Sit"]);
             Cell("Eat", sheet, 3, 3);
             Cell("Swat", sheet, 3, 4);
-            Cell("Look", sheet, 3, 5);
         }
         using (var sheet = Sheet("Actions" + group))
         {
@@ -38,6 +37,7 @@ partial class CatFilms
                 Cell("Lift", sheet, 4, 4);
                 Cell("Tap", sheet, 4, 5);
                 Cell("Crouch", sheet, 4, 6);
+                Cell("Leap", sheet, 4, 7);
             }
         }
         if (id != 8)
@@ -53,33 +53,14 @@ partial class CatFilms
                 var edges = group == 1 ? new[] {0,320,632,944,1254} : new[] {0,328,644,960,1254};
                 int top = edges[row], h = edges[row + 1] - top;
                 Place("Crouch", sheet, new Rectangle(0, top, split, h), null);
+                Place("Leap", sheet, new Rectangle(split, top, sheet.Width-split, h), null);
             }
         }
-
-        // The visible foreleg and its shoulder overlap inside the chest. A
-        // narrow underlayer of the same cat keeps the fur behind the elbow.
-        Cut("Arm","Swat",(x,y)=>Ease(x,60,49)*Ease(y,.52*x+23,.52*x+30)*Ease(y,79,70));
-        Cut("Body","Swat",(x,y)=>Ease(x+11*Ease(y,65,84)+36*Ease(y,84,98)+19*Ease(y,54,30),41,49));
-        Cut("Chin","Look",(x,y)=>Ease(y+.019*(x-68)*(x-68),68,55));
-        Cut("Feet","Sit",(x,y)=>Ease(y-.018*(x-68)*(x-68),46,58));
-        // The dish stays fixed. Use the bare rim from the raised-paw photo,
-        // with the unoccluded shoulder and head from the contact photograph.
-        double px=PawX;
-        Cut("Bowl","Lift",(x,y)=>Math.Max(Ease(y,82,90),Ease(x+.3*(y-80),px-10,px-4)*Ease(y,59,70)));
-        Cut("Shoulder","Tap",(x,y)=>Math.Max(Ease(x,px+8,px+13),Ease(y,78,66)));
-        Cut("Paw","Tap",(x,y)=>Ease(Math.Abs(x-px),12.4,9.6)*Ease(y,52,65)*
-            Ease(y+.057*(x-px)*(x-px),id==8?102:105,id==8?99:103));
-        foreach(var name in new[]{"Eat","Wash","Pet","Stretch","Nap"})
-        {
-            double neck=name=="Eat"?95:name=="Wash"||name=="Pet"?56:102;
-            double cx=name=="Eat"?55:name=="Wash"||name=="Pet"?69:46;
-            Cut(name+"Head",name,(x,y)=>Ease(y,neck+7,neck-2)*Ease(Math.Abs(x-cx),40,29));
-            Cut(name+"Base",name,(x,y)=>Math.Max(Ease(y,neck-17,neck-8),Ease(Math.Abs(x-cx),26,35)));
-        }
+        foreach(var pair in parts) plates[pair.Key]=ReadPlate(pair.Value);
+        plates["Expression"]=new byte[canvas.Length];
     }
-    double PawX { get { return id<4?53:id==8?51:45; } }
+
     static Bitmap Sheet(string name) { return new Bitmap(Path.Combine("Cats", name + ".png")); }
-    void Cut(string name, string from, Func<double,double,double> mask) { parts[name] = Layer(parts[from], mask); }
 
     void Cell(string name, Bitmap sheet, int cols, int cell, Bitmap match = null)
     {
@@ -100,19 +81,24 @@ partial class CatFilms
         using (var scaled = new Bitmap(252, (int)Math.Round(252.0 * rect.Height / rect.Width)))
         {
             using (var g = Canvas(scaled)) g.DrawImage(src, 0, 0, scaled.Width, scaled.Height);
-            if (name == "Swat")
+            if (name == "Swat" || name == "Leap" && id != 8)
             {
                 using (var g = Graphics.FromImage(scaled))
                 {
                     g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                    g.FillRectangle(Brushes.Transparent, 0, 0, 8, 252);
+                    if(name=="Swat") g.FillRectangle(Brushes.Transparent, 0, 0, 8, 252);
+                    else
+                    {
+                        g.FillRectangle(Brushes.Transparent,202,scaled.Height-6,50,6);
+                        g.FillRectangle(Brushes.Transparent,231,scaled.Height-13,21,13);
+                    }
                 }
             }
             int bottom = 0, left = 252;
             for (int y = 0; y < scaled.Height; y++)
                 for (int x = 0; x < 252; x++)
                     if (scaled.GetPixel(x,y).A >= 150) { bottom = y; left = Math.Min(left, x); }
-            int offset = name == "Swat" ? 21-left : name == "Crouch" ? 59-left : 16;
+            int offset = name == "Swat" ? 21-left : name == "Crouch" ? 42-left : name=="Leap" ? 20-left : 16;
             if (match != null) offset = Right(match) - Right(scaled);
             var plate = new Bitmap(284,252);
             using (var g = Graphics.FromImage(plate)) g.DrawImageUnscaled(scaled, offset, 242-bottom);
@@ -127,75 +113,112 @@ partial class CatFilms
         double since=Math.Max(0,t-.43);
         double flick=Wave(since*2.55)*Math.Exp(-6*since);
         double enter=Ease(u,0,.09)-Ease(u,.90,1);
-        double angle=-36+(40+7*Wave((Math.Floor(beat)+.3)/3))*reach;
-        double bellX=29+5*Wave(beat+.11)-7*flick-67*(1-enter);
+        double angle=-24+(39+6*Wave((Math.Floor(beat)+.3)/3))*reach;
+        double bellX=30+5*Wave(beat+.11)-5*flick-67*(1-enter);
         double bellY=39-13*reach-6*flick+4*Wave(u);
-        if (enter>.01) Teaser(g,bellX,bellY,-11*Wave(beat)+31*flick,5*Wave(beat-.06)-9*flick);
-        var hold=g.Save();
-        g.TranslateTransform(72,118);
-        g.RotateTransform((float)(.6-3.8*reach));
-        g.TranslateTransform(-72,-118);
-        Paint(g,parts["Body"]);
-        Paint(g,parts["Arm"],0,0,angle,51,66);
-        g.Restore(hold);
+        double swing=-9*Wave(beat)+24*flick, bend=5*Wave(beat-.06)-9*flick;
+        double touch=Ease(t,.28,.435)-Ease(t,.46,.63);
+        if(enter>.01) Teaser(g,bellX,bellY,swing,bend,false,touch);
+        Swat(g,angle,reach,beat);
+        if(enter>.01) Teaser(g,bellX,bellY,swing,bend,true,touch);
     }
 
-    void Ball(Graphics g,double u)
+    // Keep the dense core tangent to the first toe. The two-DIP layer of
+    // loose yarn on the outside compresses under the paw.
+    readonly byte[] pixels = new byte[284*252*4];
+    double ContactLimit(Bitmap cat,double height,double pressure)
     {
-        // Track the incoming ball, dip at the haunches, catch it with the
-        // near paw, pull it in and bat it back out in the same direction.
-        double prepare=Ease(u,.12,.29)-Ease(u,.29,.41);
-        double jump=Clamp((u-.29)/.16);
-        double flight=4*jump*(1-jump);
-        double lunge=Ease(u,.29,.45)-Ease(u,.67,.85);
-        double draw=Ease(u,.46,.59)-Ease(u,.60,.71);
-        double grip=Ease(u,.409,.45)-Ease(u,.65,.71);
-        double arrive=Clamp((u-.035)/.415), leave=Clamp((u-.672)/.302);
-        double x=-17+36*arrive*(1.37-.37*arrive)+6*draw-39*leave*(1.5-.5*leave);
-        double bounce=11*Math.Abs(Wave(1.76*arrive))*Math.Pow(1-arrive,1.6)
-            +9*Math.Abs(Wave(1.55*leave))*Math.Pow(1-leave,1.8);
-        double offset=6*prepare-5*lunge+3*draw;
-        double lift=-6*flight;
-        // The same photographed paw emerges from underneath the chest.
-        // Rotation ends at the top of the ball before the outward stroke.
-        double extend=Ease(u,.31,.437)-Ease(u,.69,.84);
-        double shoulder=64-12*extend+offset;
-        double angle=10+45*extend-6*draw;
-        if (extend>0) Paint(g,parts["Paw"],shoulder-PawX,15+4*grip+lift,angle,PawX,69);
-        Paint(g,parts["Crouch"],offset,lift,4*flight-2.2*prepare+1.4*Wave(2*u),89,115);
-        Yarn(g,x,108-bounce,grip);
-        if(extend>0)
+        var rect=new Rectangle(0,0,cat.Width,cat.Height);
+        var bits=cat.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+        Marshal.Copy(bits.Scan0,pixels,0,pixels.Length);
+        cat.UnlockBits(bits);
+        double limit=142;
+        double rx=11.1*(1+.04*pressure), ry=11.1*(1-.08*pressure);
+        for(int y=0;y<cat.Height;y++)
         {
-            var state=g.Save();
-            using(var contact=new System.Drawing.Drawing2D.GraphicsPath())
+            double dy=((y+.5)/2-height-pressure)/ry;
+            if(Math.Abs(dy)>=1) continue;
+            for(int x=0;x<cat.Width;x++)
             {
-                contact.AddEllipse((float)x-13.6f,(float)(108-bounce)-13.6f,27.2f,27.2f);
-                g.SetClip(contact);
-                Paint(g,parts["Paw"],shoulder-PawX,15+4*grip+lift,angle,PawX,69);
+                if(pixels[(y*cat.Width+x)*4+3]<155) continue;
+                limit=Math.Min(limit,x*.5-rx*Math.Sqrt(1-dy*dy));
+                break;
             }
-            g.Restore(state);
+        }
+        return limit;
+    }
+
+    double releaseX;
+    void Ball(Bitmap frame,double u)
+    {
+        double windup=Ease(u,.10,.275)-Ease(u,.275,.39);
+        double leap=Clamp((u-.28)/.155);
+        double arc=4*leap*(1-leap);
+        double hold=Ease(u,.413,.45)-Ease(u,.6,.637);
+        double draw=Ease(u,.44,.555)-Ease(u,.566,.635);
+        double shift=3.4*windup+3.8*draw;
+        using(var g=Canvas(frame))
+        {
+            g.ScaleTransform(2,2);
+            if(u<.325 || u>.743)
+            {
+                g.TranslateTransform((float)(11+shift),(float)(8.47-6*arc));
+                g.ScaleTransform(.93f,.93f);
+                Pose(g,"Crouch",
+                    new Joint(50,100,3.1*Wave(u*2),-3*windup,4.4*windup,(x,y)=>Around(x,y,50,87,49,41)),
+                    new Joint(99,112,0,0,-4*windup,(x,y)=>Around(x,y,94,57,45,48)));
+            }
+            else
+            {
+                g.TranslateTransform((float)(21.2+shift),(float)(14.52-9*arc));
+                g.ScaleTransform(.88f,.88f);
+                Pose(g,"Leap",
+                    new Joint(64,101,-6*arc,0,-3*arc,(x,y)=>Ease(x,101,50)),
+                    new Joint(94,90,8*Wave(2*u),0,0,(x,y)=>Ease(x,78,112)*Ease(y,109,79)),
+                    new Joint(51,105,-3*hold,-2*hold,0,(x,y)=>Ease(x,56,24)*Ease(y,98,112)));
+            }
+        }
+        double approach=Clamp((u-.025)/.407), leave=Clamp((u-.62)/.33);
+        double h=108-8*Math.Abs(Wave(1.5*approach))*Math.Pow(1-approach,1.4)
+            -10*Math.Abs(Wave(1.58*leave))*Math.Pow(1-leave,1.7);
+        double bound=ContactLimit(frame,h,hold);
+        double ballCenter=Math.Min(bound,-17+39*approach*(1.43-.43*approach)+4*draw);
+        if(u>=.428 && u<=.62) ballCenter=bound;
+        if(u<=.62) releaseX=ballCenter;
+        else ballCenter=Math.Min(bound,releaseX-(releaseX+17)*leave*(1.5-.5*leave));
+        using(var cat=(Bitmap)frame.Clone())
+        using(var g=Canvas(frame))
+        {
+            g.Clear(Color.Transparent);
+            g.ScaleTransform(2,2);
+            Yarn(g,ballCenter,h,hold);
+            Paint(g,cat);
         }
     }
 
     void Knock(Graphics g,double u)
     {
+        // The original empty bowl is behind the paw. Only the shoulder and
+        // wrist follow the moving target; the torso and other leg stay put.
         double beat=(3*u+.05*Wave(u))%1;
-        double down=Ease(beat,.21,.45)-Ease(beat,.56,.9);
-        double ring=beat<.45?0:Wave((beat-.45)*4)*Math.Exp(-9*(beat-.45));
-        Paint(g,parts["Bowl"],1.2*ring);
-        Paint(g,parts["Shoulder"],0,.55*down,-1.4*down,74,95);
-        if(down>0)
+        double down=Ease(beat,.18,.40)-Ease(beat,.47,.87);
+        double since=Math.Max(0,beat-.4);
+        double ring=Wave(since*4)*Math.Exp(-10*since);
+        double rim=pawX[id], up=1-down;
+        double lift=up*(Ease(u,0,.088)-Ease(u,.910,1));
+        KnockPose(g,rim,lift,ring,down);
+        if(since>0 && since<.32)
         {
-            using(var shade=new SolidBrush(Color.FromArgb((int)(54*down),30,45,48)))
-                g.FillEllipse(shade,(float)PawX-11,101,21,5);
+            double f=since/.32;
+            using(var p=new Pen(Color.FromArgb((int)(240*(1-f)),233,157,41),1.8f))
+            {
+                p.StartCap=p.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+                float x=(float)(rim-23-f*4);
+                g.DrawLine(p,x-4,94,x,99);
+                g.DrawLine(p,x-7,104,x-2,105);
+                g.DrawLine(p,x-5,113,x,110);
+            }
         }
-        Paint(g,parts["Paw"],.6*ring,-7+9*down,17*(1-down),PawX+4,63);
-    }
-
-    void Nod(Graphics g,string name,double angle,double dy,double pivotX,double pivotY)
-    {
-        Paint(g,parts[name+"Base"]);
-        Paint(g,parts[name+"Head"],0,dy,angle,pivotX,pivotY);
     }
 
     void Scene(Graphics g,string name,double u)
@@ -203,13 +226,12 @@ partial class CatFilms
         switch(name)
         {
             case "Wand": Wand(g,u); break;
-            case "Ball": Ball(g,u); break;
             case "Knock": Knock(g,u); break;
-            case "Blink": Paint(g,parts["Blink"],0,0,.8*Wave(.5*u),70,108); break;
-            case "Eat": Nod(g,name,2*Wave(5*u),-1.1+1.6*Wave(5*u+.14),55,95); break;
-            case "Wash": Nod(g,name,-2+4.6*Wave(3*u),1.7*Wave(3*u+.24),66,54); break;
+            case "Blink": Eyes(g,Ease(u,0,.37)-Ease(u,.48,1),0); break;
+            case "Eat": Eat(g,u); break;
+            case "Wash": Groom(g,u); break;
             case "Pet":
-                Nod(g,name,-4*Wave(u),-1.2*Wave(2*u),68,55);
+                Eyes(g,Ease(u,.02,.24)-Ease(u,.73,.98),-6*Wave(u)*Wave(.5*u));
                 var hold=g.Save();
                 g.TranslateTransform(109,(float)(53-37*u));
                 float zoom=(float)(Ease(u,.04,.25)-Ease(u,.77,1));
@@ -227,62 +249,52 @@ partial class CatFilms
                 }
                 g.Restore(hold);
                 break;
-            case "Nap": Nod(g,name,1.6*Wave(2*u),-.9*Wave(2*u),47,100); break;
-            case "Stretch": Nod(g,name,7*Wave(.5*u),2*Wave(.5*u),49,99); break;
+            case "Nap":
+                Pose(g,name,new Joint(83,106,0,0,-2*Wave(2.5*u),(x,y)=>Around(x,y,87,64,50,53)),
+                    new Joint(49,84,5*Wave(10*u)*Around(u,0,.64,0,.12,1),0,0,(x,y)=>Around(x,y,51,71,21,21)));
+                break;
+            case "Stretch":
+                double bow=Ease(u,0,.4)-Ease(u,.57,1);
+                Pose(g,name,new Joint(80,54,7*Wave(u),0,2*bow,(x,y)=>Ease(y,65,36)),
+                    new Joint(72,99,5*bow,-4*bow,4*bow,(x,y)=>Ease(y,117,99)*Ease(y,45,73)*Ease(x,85,57)),
+                    new Joint(98,106,-2*bow,3*bow,-4*bow,(x,y)=>Ease(y,115,82)*Ease(x,64,94)));
+                break;
         }
     }
 
-    // All nine clips join on the precise same seated exposure. Ease into a
-    // low shot with the original downward glance, pivoting above planted feet.
-    void Bake(string name,int count,int delay)
+    void Bake(string name,int count)
     {
         var film=new FilmGif();
-        bool low=name=="Ball"||name=="Stretch"||name=="Eat"||name=="Nap";
-        int transition=name=="Blink"?7:low?Math.Max(5,36/delay):Math.Max(3,20/delay);
+        int lead=name=="Blink"||name=="Pet"?0:name=="Ball"||name=="Eat"||name=="Nap"||name=="Stretch"?38:27;
         for(int i=0;i<count;i++)
         {
             int edge=Math.Min(i,count-1-i);
-            double u=Clamp((double)(i-transition)/(count-2*transition-1));
-            double fade=Ease(edge,low?transition*.61:0,transition);
-            using(var frame=new Bitmap(284,252))
+            double u=Clamp((double)(i-lead)/(count-2*lead-1));
+            using(var frame=new Bitmap(Width,Height,Format))
             using(var output=new Bitmap(213,189))
             {
-                using(var g=Canvas(frame))
+                if(edge<lead) Transition(frame,name,(double)edge/lead);
+                else if(name=="Ball") Ball(frame,u);
+                else using(var g=Canvas(frame))
                 {
                     g.ScaleTransform(2,2);
-                    if(fade==1) Scene(g,name,u);
-                    else if(low && edge>0)
-                    {
-                        double dip=Ease(edge,0,transition*.89);
-                        Paint(g,parts["Feet"]);
-                        Paint(g,parts["Chin"],-14*dip,36*dip,-7*dip,64,55);
-                    }
-                    else Paint(g,parts["Sit"]);
-                }
-                if(low && edge>0 && edge<transition*.42)
-                    Mix(frame,parts["Sit"],1-Ease(edge,0,transition*.42));
-                if(fade>0 && fade<1)
-                {
-                    using(var alt=new Bitmap(284,252))
-                    {
-                        using(var g=Canvas(alt)) { g.ScaleTransform(2,2); Scene(g,name,u); }
-                        Mix(frame,alt,fade);
-                    }
+                    Scene(g,name,u);
                 }
                 using(var g=Canvas(output)) g.DrawImage(frame,0,0,213,189);
-                film.Add(output,delay);
+                film.Add(output,2);
             }
         }
         film.Save(Path.Combine(folder,name+".gif"));
     }
+
     void BakeAll()
     {
-        Bake("Wand",128,3); Bake("Ball",120,3); Bake("Knock",100,3);
-        Bake("Blink",24,2); Bake("Pet",48,3); Bake("Eat",80,3);
-        Bake("Wash",80,4); Bake("Nap",132,4); Bake("Stretch",64,4);
-        foreach (var img in parts.Values) img.Dispose();
+        Bake("Blink",24); Bake("Ball",270); Bake("Eat",212); Bake("Wand",288);
+        Bake("Knock",228); Bake("Wash",240); Bake("Pet",115); Bake("Stretch",204); Bake("Nap",330);
+        foreach(var img in parts.Values) img.Dispose();
         Console.WriteLine(Breeds[id]+" complete");
     }
+
     static void Main(string[] args)
     {
         var selected=Enumerable.Range(0,9).Where(i=>args.Length==0 || args.Contains(Breeds[i]));

@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 
 // Offline 2D photography stage. Keep the originals intact and pivot cropped
 // layers at the neck, shoulder or wrist. All coordinates below are desktop DIPs.
@@ -24,49 +23,17 @@ partial class CatFilms
         return g;
     }
 
-    static Bitmap Layer(Bitmap photo, Func<double,double,double> mask)
-    {
-        var part=photo.Clone(new Rectangle(0,0,photo.Width,photo.Height),PixelFormat.Format32bppArgb);
-        var bits=part.LockBits(new Rectangle(0,0,part.Width,part.Height),ImageLockMode.ReadWrite,PixelFormat.Format32bppArgb);
-        var data=new byte[bits.Stride*part.Height];
-        Marshal.Copy(bits.Scan0,data,0,data.Length);
-        for(int y=0;y<part.Height;y++)
-            for(int x=0;x<part.Width;x++)
-            {
-                int a=y*bits.Stride+x*4+3;
-                if(data[a]!=0) data[a]=(byte)(data[a]*Clamp(mask(x/2.0,y/2.0)));
-            }
-        Marshal.Copy(data,0,bits.Scan0,data.Length);
-        part.UnlockBits(bits);
-        return part;
-    }
-
-
-    static void Paint(Graphics g, Bitmap b, double x=0,double y=0,double angle=0,double pivotX=0,double pivotY=0)
+    // Draw the complete exposure in one operation. No separately moving head,
+    // limb or mask can leave a seam or a second outline behind.
+    static void Paint(Graphics g,Bitmap photo,double x=0,double y=0,double angle=0,
+                      double pivotX=70,double pivotY=117,double scale=1)
     {
         var state=g.Save();
         g.TranslateTransform((float)(pivotX+x),(float)(pivotY+y));
         g.RotateTransform((float)angle);
-        g.DrawImage(b,(float)-pivotX,(float)-pivotY,142,126);
+        g.ScaleTransform((float)scale,(float)scale);
+        g.DrawImage(photo,(float)-pivotX,(float)-pivotY,142,126);
         g.Restore(state);
-    }
-
-    // Composite in premultiplied colour space. The background stays transparent
-    // and the kitten stays opaque when two aligned exposures overlap.
-    static void Mix(Bitmap a, Bitmap b, double progress)
-    {
-        Rectangle rect=new Rectangle(0,0,a.Width,a.Height);
-        var aa=a.LockBits(rect,ImageLockMode.ReadWrite,PixelFormat.Format32bppPArgb);
-        var bb=b.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
-        var from=new byte[aa.Stride*aa.Height];
-        var to=new byte[from.Length];
-        Marshal.Copy(aa.Scan0,from,0,from.Length);
-        Marshal.Copy(bb.Scan0,to,0,to.Length);
-        int f=(int)(progress*256);
-        for(int i=0;i<from.Length;i++) from[i]=(byte)((from[i]*(256-f)+to[i]*f+128)>>8);
-        Marshal.Copy(from,0,aa.Scan0,from.Length);
-        a.UnlockBits(aa);
-        b.UnlockBits(bb);
     }
 
     // Individual barbs trail the bell. The impulse comes from the paw at
@@ -96,7 +63,7 @@ partial class CatFilms
         g.Restore(saved);
     }
 
-    static void Teaser(Graphics g,double x,double y,double swing,double bend)
+    static void Teaser(Graphics g,double x,double y,double swing,double bend,bool front,double contact)
     {
         float bx=(float)x,by=(float)y,tx=(float)(x-9+swing*.15),ty=by-20;
         using(var wood=new Pen(Color.FromArgb(110,69,42),2.3f))
@@ -104,14 +71,24 @@ partial class CatFilms
         using(var cord=new Pen(Color.FromArgb(94,68,51),.85f))
         using(var brass=new LinearGradientBrush(new RectangleF(bx-4,by-4,8,8),Color.Khaki,Color.SaddleBrown,70f))
         {
-            g.DrawBezier(wood,-6,17,2,13,tx-8,ty-2,tx,ty);
-            g.DrawBezier(glint,-6,16.5f,2,12.5f,tx-8,ty-2.5f,tx,ty-.5f);
-            g.DrawBezier(cord,tx,ty,tx,ty+11,bx,by-10,bx,by);
+            if(!front)
+            {
+                g.DrawBezier(wood,-6,17,2,13,tx-8,ty-2,tx,ty);
+                g.DrawBezier(glint,-6,16.5f,2,12.5f,tx-8,ty-2.5f,tx,ty-.5f);
+                g.DrawBezier(cord,tx,ty,tx,ty+11,bx,by-10,bx,by);
+            }
             var state=g.Save();
             g.TranslateTransform(bx,by);
-            Plume(g,Color.FromArgb(225,93,96),swing-18+bend,24,bend*.88);
-            Plume(g,Color.FromArgb(231,212,172),swing-3,30,bend*.6);
-            Plume(g,Color.FromArgb(36,177,175),swing+21-bend*.82,31,bend);
+            if(!front)
+            {
+                Plume(g,Color.FromArgb(231,212,172),swing-4,29,bend*.6);
+                g.Restore(state);
+                return;
+            }
+            // The wrist passes between the soft barbs. The outer plumes fold
+            // over the toes and slip off with different amounts of lag.
+            Plume(g,Color.FromArgb(225,93,96),swing-17+bend-13*contact,25-3*contact,bend*.88+3*contact);
+            Plume(g,Color.FromArgb(36,177,175),swing+12-bend*.7+8*contact,31-6*contact,bend-8*contact);
             g.Restore(state);
             g.FillEllipse(brass,bx-3.5f,by-3.5f,7,7);
             g.FillEllipse(Brushes.WhiteSmoke,bx-1.9f,by-2,1.5f,1.5f);
