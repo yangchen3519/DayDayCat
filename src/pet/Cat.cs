@@ -172,6 +172,7 @@ namespace DayDayCat
         {
             if (cat == null) return;
             var due = data.DueSoon(DateTime.Now);
+            if (due.Count == 0 && deadline == null) return;
             deadline = due.FirstOrDefault();
             string hint = String.Join("\n", due.Select(a => Planner.Time(a.End) + " 截止 · " + a.Title));
             kitten.ToolTip = deadline == null ? CatHint : hint + "\n" + CatHint;

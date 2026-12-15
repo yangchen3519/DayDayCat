@@ -16,6 +16,10 @@ if /i "%~1"=="test" (
   if not exist "build\tests\" mkdir "build\tests" || exit /b 1
   set "target=/target:exe /out:build\tests\WidgetChecks.exe /main:DayDayCat.Widget tests\WidgetChecks.cs"
 )
+if /i "%~1"=="perf" (
+  if not exist "build\tests\" mkdir "build\tests" || exit /b 1
+  set "target=/target:exe /out:build\tests\PerformanceChecks.exe /main:DayDayCat.Widget tests\PerformanceChecks.cs"
+)
 set "films="
 for %%D in (Calico Ragdoll Siamese Tabby Blue Ginger Tuxedo Black Bangs) do (
   set "films=!films! /resource:assets\motion\%%D\Rest.png,%%D.Rest.png"
@@ -25,8 +29,10 @@ for %%D in (Calico Ragdoll Siamese Tabby Blue Ginger Tuxedo Black Bangs) do (
   /win32icon:assets\ui\DayDayCat.ico /resource:assets\ui\Alpine.png,Alpine.png /resource:assets\ui\Theme.xaml,Theme.xaml !films! ^
   /reference:"%fx%\WPF\PresentationFramework.dll" /reference:"%fx%\WPF\PresentationCore.dll" ^
   /reference:"%fx%\WPF\WindowsBase.dll" /reference:System.Xaml.dll /reference:System.Security.dll ^
-  /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Net.Http.dll ^
+  /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Net.Http.dll /reference:System.Runtime.Serialization.dll ^
   /reference:System.Web.Extensions.dll /reference:System.Core.dll ^
   src\planner\Store.cs src\planner\Calendar.cs src\models\ModelSettings.cs src\models\ModelClient.cs ^
   src\desktop\Desktop.cs src\desktop\Panels.cs src\pet\Cat.cs src\pet\CatMotion.cs src\pet\MotionFrames.cs
+if errorlevel 1 exit /b 1
+if /i "%~1"=="perf" build\tests\PerformanceChecks.exe
 exit /b %errorlevel%

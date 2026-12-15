@@ -16,6 +16,8 @@ static class PlannerChecks
         CheckOverlapsAndFood();
         CheckDataDirectory();
         CheckPreferences();
+        CheckPlannerFiles();
+        CheckAnnualHistory();
         ApiChecks.Run();
         CheckDeadlines();
         var planner = new Planner { Anchor = "2027-12-30", DailyTraining = true };
@@ -59,6 +61,82 @@ static class PlannerChecks
         for (int i = 0; i < 100; i++) planner.MonthCounts(2028);
         Console.WriteLine("PASS. Year aggregation with 2000 events: {0:F2} ms per call.",
             clock.Elapsed.TotalMilliseconds / 100);
+    }
+
+    static void CheckAnnualHistory()
+    {
+        var p = new Planner();
+        var first = new DateTime(2028, 1, 1);
+        for (int i = 0; i < 5000; i++)
+        {
+            p.Completed.Add("completed-" + i);
+            p.Rewarded.Add("rewarded-" + i);
+        }
+        string completed = Planner.SessionId(first);
+        string rewarded = Planner.SessionId(first.AddDays(1));
+        string drafted = Planner.SessionId(first.AddDays(2));
+        p.Completed.Add(completed);
+        p.Rewarded.Add(rewarded);
+        p.Exercises[drafted] = new Exercise { Draft = "In progress" };
+        p.Exercises[completed] = new Exercise { Industry = "Other", Topic = "Keep my exercise" };
+        Check(p.MonthCounts(2028)[0] == 3 && p.ForDays(first, 7)[0].Single().Title == "Keep my exercise",
+            "Completed, rewarded and drafted sessions survive opt-out");
+        p.Completed.Remove(completed);
+        p.Edits[rewarded] = null;
+        p.Edits[drafted] = new Appointment { Id = drafted, Date = "2028-02-29" };
+        var counts = p.MonthCounts(2028);
+        Check(counts[0] == 0 && counts[1] == 1 && counts.Sum() == 1, "Annual history updates after undo or move");
+        Check(p.ForDays(first, 366).Sum(d => d.Count) == counts.Sum(), "History matches day lists");
+    }
+
+    static void CheckPlannerFiles()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "DayDayCat-format-" + Guid.NewGuid().ToString("N"));
+        var store = new LocalStore(temp);
+        try
+        {
+            string path = Path.Combine(temp, "planner.json");
+            var p = new Planner { Industry = "AI & 教育 / 校园", Food = 12, DailyRewardsMigrated = true,
+                Auto = false, Pinned = true, CatLeft = -41.5, CatTop = 244.25, CatBreed = "Tabby" };
+            const string notes = "换行\n路径 C:\\work\\test\t\"🐱\"";
+            string id = "training-2028-02-29";
+            p.Edits["training-2028-01-20"] = null;
+            p.Edits[id] = new Appointment { Id = id, Date = "2028-03-02", Notes = notes, Start = 480, End = 540 };
+            p.Completed.Add(id);
+            p.Rewarded.Add(id);
+            p.Exercises[id] = new Exercise { Draft = notes, Reviews = { new Review { Answer = notes } } };
+            p.Digests[p.Industry] = new Digest { Request = notes, Stories = { new Article { Summary = notes } } };
+            var js = LocalStore.Json();
+            File.WriteAllText(path, js.Serialize(p), System.Text.Encoding.UTF8);
+            var loaded = store.Load();
+            store.Save(loaded);
+            foreach (var copy in new[] { loaded, store.Load(), js.Deserialize<Planner>(File.ReadAllText(path)) })
+            {
+                Check(copy.CatBreed == p.CatBreed && copy.CatLeft == p.CatLeft && copy.CatTop == p.CatTop &&
+                    copy.Pinned && !copy.Auto, "Preserve settings and coordinates");
+                Check(copy.Completed.Single() == id && copy.Rewarded.Single() == id &&
+                    copy.DailyRewardsMigrated && copy.Food == 12, "Preserve rewards");
+                Check(copy.Edits["training-2028-01-20"] == null && copy.Edits[id].Notes == notes &&
+                    copy.MonthCounts(2028)[2] == 1, "Preserve deleted and moved sessions");
+                Check(copy.Exercises[id].Draft == notes && copy.Exercises[id].Reviews.Single().Answer == notes &&
+                    copy.CurrentDigest.Stories.Single().Summary == notes, "Preserve drafts, reviews, and custom digests");
+            }
+            foreach (var industry in new[] { "__type", "/Date(111)/" })
+            {
+                var custom = new Planner { Industry = industry };
+                custom.Digests[industry] = new Digest { Request = notes };
+                store.Save(custom);
+                Check(store.Load().CurrentDigest.Request == notes, "Literal custom industry name " + industry);
+            }
+            store.Save(new Planner());
+            Check(store.Load().Industry == Planner.General && !File.Exists(path+".tmp"), "Default planner round trip");
+        }
+        finally
+        {
+            File.Delete(Path.Combine(temp, "planner.json"));
+            File.Delete(Path.Combine(temp, "planner.json.tmp"));
+            Directory.Delete(temp);
+        }
     }
 
     static void CheckOverlapsAndFood()

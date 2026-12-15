@@ -304,20 +304,25 @@ namespace DayDayCat
             var lanes = new List<int>();
             foreach (var entry in events)
             {
-                int lane = ends.FindIndex(end => end <= entry.Start);
-                if (lane == -1) { lane = ends.Count; ends.Add(entry.End); }
+                int lane = 0;
+                while (lane < ends.Count && ends[lane] > entry.Start) lane++;
+                if (lane == ends.Count)
+                {
+                    // Lane count can only grow. As soon as the group needs
+                    // a summary, further per-card lane assignments are wasted.
+                    if (lane > 0 && width / (lane+1) < 80)
+                    {
+                        int from = events[0].Start, to = events.Max(e => e.End);
+                        var summary = OverlapButton(events, width - 3, Math.Max(10, (to - from) * Hour / 60 - 3));
+                        At(column, summary, 1, Math.Min(column.Height - summary.Height, from * Hour / 60 + 9));
+                        return;
+                    }
+                    ends.Add(entry.End);
+                }
                 else ends[lane] = entry.End;
                 lanes.Add(lane);
             }
             double slot = width / ends.Count;
-            // If the lanes cannot fit a readable title, expose the entire group in a list.
-            if (ends.Count > 1 && slot < 80)
-            {
-                int from = events[0].Start, to = ends.Max();
-                var summary = OverlapButton(events, width - 3, Math.Max(10, (to - from) * Hour / 60 - 3));
-                At(column, summary, 1, Math.Min(column.Height - summary.Height, from * Hour / 60 + 9));
-                return;
-            }
             for (int i = 0; i < events.Count; i++)
             {
                 var item = events[i];
@@ -375,8 +380,7 @@ namespace DayDayCat
             string title = item.Title;
             if (item.IsTraining && generating.Contains(item.Id)) title = "正在生成面试题…";
             var body = new Grid { ClipToBounds = true };
-            var stripe = new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Paint(color),
-                Margin = new Thickness(4, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+            bool done = width >= 80 && data.Completed.Contains(item.Id);
             if (width < 80)
             {
                 var mini = Label(title, 11, color, true);
@@ -386,7 +390,8 @@ namespace DayDayCat
             }
             else
             {
-                body.Children.Add(stripe);
+                body.Children.Add(new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Paint(color),
+                    Margin = new Thickness(4, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left });
                 var copy = new StackPanel { Margin = new Thickness(width < 128 ? 10 : 15, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
                 if (height >= 44)
                 {
@@ -402,7 +407,7 @@ namespace DayDayCat
                     copy.Children.Add(info);
                 }
                 var name = Label(title, height < 30 ? 11.5 : width < 216 ? 13 : 14.5, Ink, true);
-                if (data.Completed.Contains(item.Id)) name.TextDecorations = TextDecorations.Strikethrough;
+                if (done) name.TextDecorations = TextDecorations.Strikethrough;
                 copy.Children.Add(name);
                 body.Children.Add(copy);
             }
@@ -424,7 +429,6 @@ namespace DayDayCat
                 if (width >= 216) actions.Children.Add(AddAtSameTime(item, color));
                 if (item.IsTraining && width > 240)
                     actions.Children.Add(Tool(Edit, "编辑面试日程", () => Editor(item), color, 16));
-                bool done = data.Completed.Contains(item.Id);
                 string circle = "M10 2 A8 8 0 1 1 9.99 2 Z";
                 actions.Children.Add(Tool(done ? circle + " M6 10 L9 13 L14 7" : circle, done ? "撤销完成" : "标记完成，日程当天可得一份猫粮",
                     () => ToggleDone(item), color, 19));

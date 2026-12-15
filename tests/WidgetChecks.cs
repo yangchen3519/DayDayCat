@@ -142,6 +142,25 @@ namespace DayDayCat
             var fromWorker = System.Threading.Tasks.Task.Run(() => new CatFilm("Calico.Ball", null, true)).GetAwaiter().GetResult();
             Require(fromWorker.At(0).Image.IsFrozen && fromWorker.At(40).Image.IsFrozen, "decoded frames cross threads");
             CheckLoop(fromWorker);
+            var early = fromWorker.At(1000.0/60);
+            var later = fromWorker.At(37*1000.0/60);
+            var replay = fromWorker.At(1000.0/60);
+            Require(early.Id != later.Id && replay.Id == early.Id, "seek across a reused cache slot");
+            int stride = early.Image.PixelWidth*4;
+            var expected = new byte[stride*early.Image.PixelHeight];
+            var actual = new byte[expected.Length];
+            early.Image.CopyPixels(expected, stride, 0);
+            replay.Image.CopyPixels(actual, stride, 0);
+            Require(expected.SequenceEqual(actual) && early.X == replay.X && early.Y == replay.Y,
+                "re-decoded frame matches the first visit");
+            var conflicts = Enumerable.Range(0, 1500).Select(i => new Appointment {
+                Id = "overlap-" + i, Start = 600, End = i == 1499 ? 720 : 630,
+                Title = "Overlap", Tag = "公司"
+            }).ToList();
+            var column = new Canvas { Height = 1800 };
+            PlaceGroup(column, conflicts, 320);
+            var summary = column.Children.OfType<Button>().Single();
+            Require(summary.Tag == conflicts && summary.Height == 2*Hour-3, "summary includes late-ending events");
             PlayWand();
             var first = kitten.Source;
             Require(AdvanceClock(TimeSpan.FromSeconds(5)) == 0, "no decode time in first frame");

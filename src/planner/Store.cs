@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -50,7 +52,11 @@ namespace DayDayCat
         public static readonly string[] Industries = {
             General, Chips, "人工智能", "软件开发", "金融", "智能制造", "新能源", "消费零售", "教育", "文化传媒"
         };
-        public string Industry = General;
+        // Old chip-only files have no Industry member. A new planner still
+        // starts with General and persists it on the first save.
+        string industry;
+        public string Industry { get { return industry ?? General; } set { industry = value; } }
+        internal bool HasIndustry { get { return industry != null; } }
         public string BriefRequest = "";
         public string InterviewScope = "", Difficulty = "自适应";
         public static readonly string[] Levels = { "自适应", "入门", "进阶", "资深" };
@@ -107,18 +113,43 @@ namespace DayDayCat
 
         // Keep started or checked-off sessions accessible even after opting out
         // or switching fields. An untouched question can follow the new field.
-        bool Started(string id)
+        bool Started(string id, HashSet<string> marked)
         {
             Exercise task;
-            return Completed.Contains(id) || Rewarded.Contains(id) ||
+            return (marked == null ? Completed.Contains(id) || Rewarded.Contains(id) : marked.Contains(id)) ||
                 (Exercises.TryGetValue(id, out task) && (task.Reviews.Count > 0 || !String.IsNullOrWhiteSpace(task.Draft)));
         }
 
         public Exercise ExerciseFor(string id)
         {
+            return ExerciseFor(id, null);
+        }
+
+        Exercise ExerciseFor(string id, HashSet<string> marked)
+        {
             Exercise task;
-            return Exercises.TryGetValue(id, out task) && (Started(id) ||
-                (task.Industry == Industry && task.Scope == InterviewScope && task.Difficulty == Difficulty)) ? task : null;
+            return Exercises.TryGetValue(id, out task) &&
+                ((task.Industry == Industry && task.Scope == InterviewScope && task.Difficulty == Difficulty)
+                || Started(id, marked)) ? task : null;
+        }
+
+        // One lookup per range, never retained across changes to checkmarks,
+        // rewards or the training schedule.
+        HashSet<string> MarkedSessions(int days)
+        {
+            if (days <= 1 || (Completed.Count == 0 && Rewarded.Count == 0)) return null;
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in Completed)
+                if (id != null && id.StartsWith("training-", StringComparison.Ordinal)) ids.Add(id);
+            foreach (var id in Rewarded)
+                if (id != null && id.StartsWith("training-", StringComparison.Ordinal)) ids.Add(id);
+            return ids;
+        }
+
+        bool IncludeSession(string id, string date, HashSet<string> marked)
+        {
+            return !Edits.ContainsKey(id) && ((DailyTraining && String.CompareOrdinal(date, Anchor) >= 0)
+                || Started(id, marked));
         }
 
         public List<Appointment> On(DateTime day) { return ForDays(day, 1)[0]; }
@@ -128,15 +159,15 @@ namespace DayDayCat
         {
             var days = new List<Appointment>[count];
             var byDate = new Dictionary<string, List<Appointment>>(count);
+            var marked = MarkedSessions(count);
             for (int i = 0; i < count; i++)
             {
                 string date = Key(first.AddDays(i));
                 var events = days[i] = new List<Appointment>();
                 byDate.Add(date, events);
                 string id = "training-" + date;
-                if (Edits.ContainsKey(id)) continue;
-                if ((!DailyTraining || String.CompareOrdinal(date, Anchor) < 0) && !Started(id)) continue;
-                Exercise task = ExerciseFor(id);
+                if (!IncludeSession(id, date, marked)) continue;
+                Exercise task = ExerciseFor(id, marked);
                 string title = task != null ? task.Topic : Industry + "面试训练";
                 const int start = 7 * 60 + 30;
                 events.Add(new Appointment {
@@ -158,8 +189,23 @@ namespace DayDayCat
         {
             var counts = new int[12];
             var first = new DateTime(year, 1, 1);
-            var days = ForDays(first, DateTime.IsLeapYear(year) ? 366 : 365);
-            for (int i = 0; i < days.Length; i++) counts[first.AddDays(i).Month - 1] += days[i].Count;
+            int length = DateTime.IsLeapYear(year) ? 366 : 365;
+            var months = new Dictionary<string, int>(length);
+            var marked = MarkedSessions(length);
+            // Count actual dates directly without allocating or sorting day lists.
+            for (int i = 0; i < length; i++)
+            {
+                var day = first.AddDays(i);
+                string date = Key(day);
+                int month = day.Month-1;
+                months.Add(date, month);
+                if (IncludeSession("training-" + date, date, marked)) counts[month]++;
+            }
+            foreach (var edit in Edits.Values)
+            {
+                int month;
+                if (edit != null && months.TryGetValue(edit.Date, out month)) counts[month]++;
+            }
             return counts;
         }
 
@@ -274,17 +320,36 @@ namespace DayDayCat
         public Planner Load()
         {
             if (!HasPlanner) return new Planner();
-            var json = Json();
-            var fields = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(FileName));
-            if (fields == null) throw new InvalidDataException("日程文件为空。");
-            var data = json.ConvertToType<Planner>(fields);
+            Planner data;
+            try
+            {
+                using (var file = File.OpenRead(FileName))
+                    data = (Planner)PlannerJson().ReadObject(file);
+            }
+            catch (SerializationException)
+            {
+                // Compatibility with inputs accepted by the previous reader.
+                var text = File.ReadAllText(FileName);
+                if (text.Contains("\"__type\""))
+                {
+                    // A user-defined industry can be a literal "__type" key.
+                    // Escape its first character so it isn't taken as type metadata.
+                    text = text.Replace("\"__type\"", "\"\\u005f_type\"");
+                    using (var input = new MemoryStream(Encoding.UTF8.GetBytes(text)))
+                        data = (Planner)PlannerJson().ReadObject(input);
+                }
+                else data = Json().Deserialize<Planner>(text);
+            }
+            if (data == null) throw new InvalidDataException("日程文件为空。");
             if (data.Edits == null || data.Exercises == null || data.Digests == null)
                 throw new InvalidDataException("日程文件不完整，请检查 planner.json。");
             if (!Planner.Levels.Contains(data.Difficulty)) data.Difficulty = Planner.Levels[0];
             if (ModelHost.Endpoint(data.Endpoint) != data.Endpoint || data.Endpoint == null)
                 throw new InvalidDataException("模型接口地址无效。");
-            if (!fields.ContainsKey("Industry"))
+            if (!data.HasIndustry)
             {
+                var json = Json();
+                var fields = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(FileName));
                 data.Industry = Planner.Chips;
                 object news, edition;
                 if (fields.TryGetValue("News", out news) && news != null)
@@ -296,17 +361,24 @@ namespace DayDayCat
             return data;
         }
 
-        static void Write(string path, byte[] content)
+        static DataContractJsonSerializer PlannerJson()
+        {
+            // Preserve the JSON object representation used by older builds.
+            return new DataContractJsonSerializer(typeof(Planner),
+                new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
+        }
+
+        static void Write(string path, Action<Stream> write)
         {
             string temporary = path + ".tmp";
-            File.WriteAllBytes(temporary, content);
+            using (var file = File.Create(temporary)) write(file);
             if (File.Exists(path)) File.Replace(temporary, path, null);
             else File.Move(temporary, path);
         }
 
         public void Save(Planner data)
         {
-            Write(FileName, Encoding.UTF8.GetBytes(Json().Serialize(data)));
+            Write(FileName, file => PlannerJson().WriteObject(file, data));
         }
 
         public string ReadKey(string endpoint)
@@ -325,7 +397,11 @@ namespace DayDayCat
         {
             if (String.IsNullOrEmpty(value)) { File.Delete(KeyPath(endpoint)); return; }
             byte[] plain = Encoding.UTF8.GetBytes(value);
-            try { Write(KeyPath(endpoint), ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser)); }
+            try
+            {
+                var encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+                Write(KeyPath(endpoint), file => file.Write(encrypted, 0, encrypted.Length));
+            }
             finally { Array.Clear(plain, 0, plain.Length); }
         }
     }

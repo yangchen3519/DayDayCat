@@ -83,20 +83,24 @@ namespace DayDayCat
                                   HashSet<string> sources = null)
         {
             var serializer = LocalStore.Json();
-            var request = new Dictionary<string, object> {
-                { "model", model }, { "store", false }, { "instructions", instructions },
-                { "input", serializer.Serialize(input) },
-                { "text", new { format = new { type = "json_schema", name, strict = true, schema = format } } },
-                { "max_output_tokens", sources == null ? 3200 : 6000 }
-            };
-            if (sources != null)
+            Dictionary<string, object> request;
+            if (Responses)
             {
-                request["tools"] = new[] { new { type = "web_search", external_web_access = true } };
-                request["tool_choice"] = "required";
-                request["include"] = new[] { "web_search_call.action.sources" };
-                request["max_tool_calls"] = 5;
+                request = new Dictionary<string, object> {
+                    { "model", model }, { "store", false }, { "instructions", instructions },
+                    { "input", serializer.Serialize(input) },
+                    { "text", new { format = new { type = "json_schema", name, strict = true, schema = format } } },
+                    { "max_output_tokens", sources == null ? 3200 : 6000 }
+                };
+                if (sources != null)
+                {
+                    request["tools"] = new[] { new { type = "web_search", external_web_access = true } };
+                    request["tool_choice"] = "required";
+                    request["include"] = new[] { "web_search_call.action.sources" };
+                    request["max_tool_calls"] = 5;
+                }
             }
-            if (!Responses)
+            else
             {
                 request = new Dictionary<string, object> {
                     { "model", model }, { "stream", false }, { "max_tokens", 4096 },
