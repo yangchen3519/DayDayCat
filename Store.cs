@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace DayDayUP
+namespace DayDayCat
 {
     public class Appointment
     {
@@ -22,6 +22,13 @@ namespace DayDayUP
         public string Title, Summary, Date, Detail, Impact, Url;
     }
 
+    public class Digest
+    {
+        public string Date = "";
+        public string Request = "", Generator = "";
+        public List<Article> Stories = new List<Article>();
+    }
+
     public class Review
     {
         public string Answer, Feedback, FollowUp, Focus;
@@ -29,6 +36,9 @@ namespace DayDayUP
 
     public class Exercise
     {
+        // Previously saved exercises all belonged to the chip track.
+        public string Industry = Planner.Chips;
+        public string Scope = "", Difficulty = "自适应";
         public string Topic, Conditions, Question, Plan;
         public List<Review> Reviews = new List<Review>();
         public string Draft = "";
@@ -36,7 +46,17 @@ namespace DayDayUP
 
     public class Planner
     {
+        public const string Chips = "AI 芯片", General = "综合";
+        public static readonly string[] Industries = {
+            General, Chips, "人工智能", "软件开发", "金融", "智能制造", "新能源", "消费零售", "教育", "文化传媒"
+        };
+        public string Industry = General;
+        public string BriefRequest = "";
+        public string InterviewScope = "", Difficulty = "自适应";
+        public static readonly string[] Levels = { "自适应", "入门", "进阶", "资深" };
+        public string Endpoint = ModelHost.Default;
         public string CatBreed = "Calico";
+        public bool DailyTraining;
         public string Anchor = Key(DateTime.Today);
         public bool Pinned;
         public double? Left, Top;
@@ -46,11 +66,24 @@ namespace DayDayUP
         public List<string> Completed = new List<string>();
         public List<string> Rewarded = new List<string>();
         public string Model = "gpt-5.4-mini";
+        [ScriptIgnore]
+        public string Generator { get { return Endpoint + " " + Model; } }
+        [ScriptIgnore]
+        public bool DigestMatches { get { return CurrentDigest.Request == BriefRequest && CurrentDigest.Generator == Generator; } }
         public bool Auto = true;
         public Dictionary<string, Appointment> Edits = new Dictionary<string, Appointment>();
         public Dictionary<string, Exercise> Exercises = new Dictionary<string, Exercise>();
-        public List<Article> News = new List<Article>();
-        public string Edition = "";
+        public Dictionary<string, Digest> Digests = new Dictionary<string, Digest>();
+
+        [ScriptIgnore]
+        public Digest CurrentDigest
+        {
+            get
+            {
+                Digest digest;
+                return Digests.TryGetValue(Industry, out digest) ? digest : new Digest();
+            }
+        }
 
         public static string Key(DateTime day) { return day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
 
@@ -66,6 +99,28 @@ namespace DayDayUP
 
         public static string SessionId(DateTime day) { return "training-" + Key(day); }
 
+        public void SetDailyTraining(bool enabled, DateTime today)
+        {
+            if (enabled && !DailyTraining) Anchor = Key(today);
+            DailyTraining = enabled;
+        }
+
+        // Keep started or checked-off sessions accessible even after opting out
+        // or switching fields. An untouched question can follow the new field.
+        bool Started(string id)
+        {
+            Exercise task;
+            return Completed.Contains(id) || Rewarded.Contains(id) ||
+                (Exercises.TryGetValue(id, out task) && (task.Reviews.Count > 0 || !String.IsNullOrWhiteSpace(task.Draft)));
+        }
+
+        public Exercise ExerciseFor(string id)
+        {
+            Exercise task;
+            return Exercises.TryGetValue(id, out task) && (Started(id) ||
+                (task.Industry == Industry && task.Scope == InterviewScope && task.Difficulty == Difficulty)) ? task : null;
+        }
+
         public List<Appointment> On(DateTime day) { return ForDays(day, 1)[0]; }
 
         // Scan saved edits once per visible range, including sessions moved into it.
@@ -79,10 +134,10 @@ namespace DayDayUP
                 var events = days[i] = new List<Appointment>();
                 byDate.Add(date, events);
                 string id = "training-" + date;
-                if (String.CompareOrdinal(date, Anchor) < 0 || Edits.ContainsKey(id)) continue;
-                Exercise task;
-                string title = Exercises.TryGetValue(id, out task) ? task.Topic :
-                    date == Anchor ? "Occupancy 与 Warp 调度" : "GPU 架构面试训练";
+                if (Edits.ContainsKey(id)) continue;
+                if ((!DailyTraining || String.CompareOrdinal(date, Anchor) < 0) && !Started(id)) continue;
+                Exercise task = ExerciseFor(id);
+                string title = task != null ? task.Topic : Industry + "面试训练";
                 const int start = 7 * 60 + 30;
                 events.Add(new Appointment {
                     Id = id, Date = date, Start = start, End = start + 60, Title = title, Tag = "面试", Notes = ""
@@ -102,25 +157,9 @@ namespace DayDayUP
         public int[] MonthCounts(int year)
         {
             var counts = new int[12];
-            DateTime anchor = Day(Anchor);
-            for (int month = 1; month <= 12; month++)
-            {
-                var last = new DateTime(year, month, DateTime.DaysInMonth(year, month));
-                if (last >= anchor) counts[month - 1] = Math.Min(last.Day, (last - anchor).Days + 1);
-            }
-            // An edited training replaces its original day, even when deleted or moved across years.
-            string prefix = year.ToString("0000", CultureInfo.InvariantCulture) + "-";
-            string training = "training-" + prefix;
-            foreach (var edit in Edits)
-            {
-                if (edit.Key.StartsWith(training, StringComparison.Ordinal))
-                {
-                    var original = Day(edit.Key.Substring("training-".Length));
-                    if (original >= anchor) counts[original.Month - 1]--;
-                }
-                if (edit.Value != null && edit.Value.Date.StartsWith(prefix, StringComparison.Ordinal))
-                    counts[Day(edit.Value.Date).Month - 1]++;
-            }
+            var first = new DateTime(year, 1, 1);
+            var days = ForDays(first, DateTime.IsLeapYear(year) ? 366 : 365);
+            for (int i = 0; i < days.Length; i++) counts[first.AddDays(i).Month - 1] += days[i].Count;
             return counts;
         }
 
@@ -167,8 +206,9 @@ namespace DayDayUP
             return Food - before;
         }
 
-        public static List<Article> ReadingList()
+        public List<Article> ReadingList()
         {
+            if (Industry != Chips) return new List<Article>();
             return new List<Article> {
                 new Article {
                     Title = "CXL 让多台主机共享 KV 缓存", Date = "2026-12-08",
@@ -197,11 +237,28 @@ namespace DayDayUP
 
     public class LocalStore
     {
+        internal static readonly string[] LegacyFolders = { "DailyCATch", "DayDayUP" };
         readonly string directory;
         string FileName { get { return Path.Combine(directory, "planner.json"); } }
-        string KeyPath { get { return Path.Combine(directory, "openai.bin"); } }
-        public bool HasSavedKey { get { return File.Exists(KeyPath); } }
+        string KeyPath(string endpoint) { return Path.Combine(directory, ModelHost.KeyFile(endpoint)); }
+        public bool HasSavedKey(string endpoint) { return File.Exists(KeyPath(endpoint)); }
         public bool HasPlanner { get { return File.Exists(FileName); } }
+
+        internal static LocalStore OpenDefault(string localAppData)
+        {
+            var current = Path.Combine(localAppData, "DayDayCat");
+            if (!Directory.Exists(current))
+            {
+                // Keep the planner and its encrypted key together. If both older
+                // apps ran on this machine, preserve the other profile untouched.
+                var previous = LegacyFolders.Select(name => Path.Combine(localAppData, name))
+                    .Where(Directory.Exists)
+                    .OrderByDescending(path => File.GetLastWriteTimeUtc(Path.Combine(path, "planner.json")))
+                    .FirstOrDefault();
+                if (previous != null) Directory.Move(previous, current);
+            }
+            return new LocalStore(current);
+        }
 
         public LocalStore(string path)
         {
@@ -217,9 +274,25 @@ namespace DayDayUP
         public Planner Load()
         {
             if (!HasPlanner) return new Planner();
-            var data = Json().Deserialize<Planner>(File.ReadAllText(FileName));
-            if (data == null || data.Edits == null || data.Exercises == null || data.News == null)
+            var json = Json();
+            var fields = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(FileName));
+            if (fields == null) throw new InvalidDataException("日程文件为空。");
+            var data = json.ConvertToType<Planner>(fields);
+            if (data.Edits == null || data.Exercises == null || data.Digests == null)
                 throw new InvalidDataException("日程文件不完整，请检查 planner.json。");
+            if (!Planner.Levels.Contains(data.Difficulty)) data.Difficulty = Planner.Levels[0];
+            if (ModelHost.Endpoint(data.Endpoint) != data.Endpoint || data.Endpoint == null)
+                throw new InvalidDataException("模型接口地址无效。");
+            if (!fields.ContainsKey("Industry"))
+            {
+                data.Industry = Planner.Chips;
+                object news, edition;
+                if (fields.TryGetValue("News", out news) && news != null)
+                    data.Digests[Planner.Chips] = new Digest {
+                        Date = fields.TryGetValue("Edition", out edition) ? edition as string : "",
+                        Stories = json.ConvertToType<List<Article>>(news)
+                    };
+            }
             return data;
         }
 
@@ -236,19 +309,23 @@ namespace DayDayUP
             Write(FileName, Encoding.UTF8.GetBytes(Json().Serialize(data)));
         }
 
-        public string ReadKey()
+        public string ReadKey(string endpoint)
         {
-            if (!HasSavedKey) return (Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? "").Trim();
-            byte[] plain = ProtectedData.Unprotect(File.ReadAllBytes(KeyPath), null, DataProtectionScope.CurrentUser);
+            if (!HasSavedKey(endpoint))
+            {
+                string variable = ModelHost.For(endpoint).Variable;
+                return variable == null ? "" : (Environment.GetEnvironmentVariable(variable) ?? "").Trim();
+            }
+            byte[] plain = ProtectedData.Unprotect(File.ReadAllBytes(KeyPath(endpoint)), null, DataProtectionScope.CurrentUser);
             try { return Encoding.UTF8.GetString(plain); }
             finally { Array.Clear(plain, 0, plain.Length); }
         }
 
-        public void SetKey(string value)
+        public void SetKey(string endpoint, string value)
         {
-            if (String.IsNullOrEmpty(value)) { File.Delete(KeyPath); return; }
+            if (String.IsNullOrEmpty(value)) { File.Delete(KeyPath(endpoint)); return; }
             byte[] plain = Encoding.UTF8.GetBytes(value);
-            try { Write(KeyPath, ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser)); }
+            try { Write(KeyPath(endpoint), ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser)); }
             finally { Array.Clear(plain, 0, plain.Length); }
         }
     }

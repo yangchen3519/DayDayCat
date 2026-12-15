@@ -1,6 +1,8 @@
 # 桌面小猫素材
 
-这些 PNG 由内置 imagegen 工具生成，以项目原有的 `Kitten.png` 为造型和光线参考。程序按需读取透明图集，玩具的摆动和滚动由 WPF 绘制。所有文件都嵌入 EXE。下文记录生成时使用的提示词和替换规则。
+这些 PNG 由内置 imagegen 工具生成，以项目原有的 `Kitten.png` 为造型和光线参考。它们是二维动图的离线制作素材。应用只加载 `Films` 中的透明 GIF，旧的玩具图集不参与播放。下文记录原始图集的提示词和替换规则。
+
+新版互动的动作参考包括 Tatyana Rubleva 拍摄的[追羽毛](https://unsplash.com/photos/the-cat-is-playing-with-a-toy-EbInppVCh8k)和 Hanna 拍摄的[猫爪与球](https://www.pexels.com/photo/a-tabby-cat-playing-with-a-ball-8322212/)。仅参考动作和遮挡关系，未将这两张照片嵌入程序。羽毛、绳线、毛线球和接触阴影在制作动图时逐帧绘制。
 
 ## 品种和图集顺序
 

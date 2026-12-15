@@ -7,7 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace DayDayUP
+namespace DayDayCat
 {
     public partial class Widget
     {
@@ -16,7 +16,7 @@ namespace DayDayUP
         [STAThread]
         public static int Main(string[] args)
         {
-            string temp = Path.Combine(Path.GetTempPath(), "DayDayUP-" + Guid.NewGuid().ToString("N"));
+            string temp = Path.Combine(Path.GetTempPath(), "DayDayCat-" + Guid.NewGuid().ToString("N"));
             try
             {
                 Environment.SetEnvironmentVariable("OPENAI_API_KEY", null);
@@ -95,12 +95,12 @@ namespace DayDayUP
             }
             using (var output = File.Create(Path.Combine(folder, "Actions.gif")))
             {
-                for (int frame = 0; frame < 104; frame++)
+                for (int frame = 0; frame < 140; frame++)
                 {
                     var image = new RenderTargetBitmap(639, 228, 144, 144, PixelFormats.Pbgra32);
                     for (int i = 0; i < cats.Length; i++)
                     {
-                        cats[i].Animate(frame * .05);
+                        cats[i].Animate(frame * .03);
                         Capture(cats[i].cat, image, i * 142);
                     }
                     WriteFrame(output, image);
@@ -129,7 +129,7 @@ namespace DayDayUP
                     loop[1] = 0xff;
                     output.Write(loop, 0, loop.Length);
                 }
-                bytes[17] = 5;
+                bytes[17] = 3;
                 output.Write(bytes, 13, bytes.Length - 14);
             }
         }
@@ -137,48 +137,34 @@ namespace DayDayUP
         void CheckMotion()
         {
             PlayWand();
-            Animate(.25);
-            double raisedFrom = current.Arm;
-            Animate(CatScene.WandHit);
-            Require(current.To == Pose.Swat && current.Arm > raisedFrom + 30, "paw swings through the feathers");
-            Animate(CatScene.WandHit + CatScene.Swing);
-            Require(current.To == Pose.Reach && current.Blend == 1, "high reach");
+            var first = kitten.Source;
+            Animate(.48);
+            Require(activity == Activity.Wand && kitten.Source != first, "animated GIF advances");
             PlayBall();
-            Require(interrupted.Action == Activity.Wand && current.Action == Activity.Ball, "handoff to ball");
+            Require(activity == Activity.Wand && queued == Activity.Ball, "queue until seated");
+            Animate(5);
+            Require(activity == Activity.Ball && queued == Activity.Rest, "next clip plays");
+            Animate(5);
+            Require(activity == Activity.Rest && !elapsed.IsRunning && film == null, "release rendering at rest");
+        }
 
-            foreach (var hit in new[] { CatScene.FirstHit, CatScene.SecondHit })
-            {
-                Animate(hit - .14);
-                Require(current.Lift > 9, "pounce is airborne");
-                Animate(hit);
-                var caught = CatScene.YarnAt(hit);
-                var held = CatScene.YarnAt(hit + .08);
-                Require(current.To == (hit == CatScene.FirstHit ? Pose.Leap : Pose.LeapRight) &&
-                    current.Blend == 1 && current.Lift == 0, "paws on floor at contact");
-                Require(caught.Grip == 1 && caught.Height == 0 && held.X == caught.X &&
-                    held.Height == 0 && held.Grip == 1, "pin the ball before releasing it");
-                Require(CatScene.YarnAt(hit + .3).Height > 0, "rebound");
-            }
-            var last = CatScene.YarnAt(0);
-            for (int i = 1; i <= 235; i++)
-            {
-                var next = CatScene.YarnAt(i / 60.0);
-                Require(Math.Abs(next.X - last.X) < 3 && Math.Abs(next.Height - last.Height) < 3 &&
-                    next.Height >= 0 && next.Grip >= 0 && next.Grip <= 1, "continuous yarn trajectory");
-                last = next;
-            }
-            Animate(CatScene.BallEnd);
-            Require(activity == Activity.Rest && !elapsed.IsRunning, "release render subscription");
-            PreviewKnock();
-            Animate(.42);
-            Require(bowl.RenderTransform.Value.OffsetX != 0, "tap moves bowl");
-            PlayWand();
-            Require(bowl.RenderTransform.Value.IsIdentity, "interrupted tap resets bowl");
-            Animate(10);
+        static void CheckLoop(CatFilm clip)
+        {
+            var start = clip.At(0);
+            int stride = (start.PixelWidth * start.Format.BitsPerPixel + 7) / 8;
+            byte[] a = new byte[stride * start.PixelHeight], b = new byte[a.Length];
+            start.CopyPixels(a, stride, 0);
+            clip.At(clip.Duration - 1).CopyPixels(b, stride, 0);
+            Require(a.SequenceEqual(b), "seated first and last GIF frames match");
+            clip.At(clip.Duration * .42).CopyPixels(b, stride, 0);
+            Require(!a.SequenceEqual(b), "action differs from rest");
         }
 
         void CheckWidget(string folder)
         {
+            bool launch = false;
+            startsAtLogin = () => launch;
+            setStartup = enabled => { launch = enabled; };
             StartCat();
             CheckMotion();
             BuildAgenda();
@@ -186,26 +172,59 @@ namespace DayDayUP
             var settings = new RenderTargetBitmap(424, 692, 96, 96, PixelFormats.Pbgra32);
             Capture(this, settings);
             Preview(folder, "Settings", settings);
+            Func<CheckBox> startup = () => Controls<CheckBox>(panel).Single(c => c.Content.ToString().StartsWith("登录 Windows"));
+            Require(startup().IsChecked == false && StartupCommand.StartsWith("\"") && StartupCommand.EndsWith(".exe\""), "startup opt-in");
+            startup().IsChecked = true;
             var choices = Controls<Button>(panel).Where(b => b.Tag is string).ToList();
             Require(choices.Count == Breeds.Length, "cat selector");
             Press(choices.Last());
             Require(activeBreed == "Bangs", "live preview");
             ClosePage();
-            Require(activeBreed == "Calico", "cancel preview");
+            Require(activeBreed == "Calico" && !launch, "cancel preview and startup");
             Settings();
             Capture(this, settings);
+            startup().IsChecked = true;
             Press(Controls<Button>(panel).Single(b => (string)b.Tag == "Siamese"));
+            var industry = Controls<ComboBox>(panel).Single(c => c.Items.Contains(Planner.General));
+            industry.SelectedIndex = industry.Items.Count - 1;
+            Controls<TextBox>(panel).Single(b => b.MaxLength == 40).Text = "建筑设计";
+            Controls<TextBox>(panel).Single(b => b.MaxLength == 1200).Text = "关注无障碍改造，写两条";
+            Controls<TextBox>(panel).Single(b => b.MaxLength == 600).Text = "结构力学";
+            Controls<ComboBox>(panel).Single(c => c.Items.Contains("资深")).SelectedItem = "资深";
+            Controls<CheckBox>(panel).Single(c => c.Content.ToString().StartsWith("每天安排")).IsChecked = true;
+            foreach (var label in new[] {"日报", "面试", "模型"})
+            {
+                Press(Controls<Button>(panel).Single(b => b.Content is TextBlock && ((TextBlock)b.Content).Text == label));
+                Capture(this, settings);
+                Preview(folder, label, settings);
+            }
+            var provider = Controls<ComboBox>(panel).Single(c => c.Items.Contains(ModelHost.Choices[0]));
+            var password = Controls<PasswordBox>(panel).Single();
+            password.Password = "never-copy-between-providers";
+            provider.SelectedIndex = 1;
+            Require(password.Password == "", "key cleared on endpoint switch");
+            Controls<CheckBox>(panel).Single(c => c.Content.ToString().StartsWith("自动生成")).IsChecked = false;
+            password.Password = "mock.client+key_1234567";
             Press(Controls<Button>(panel).Single(b => b.Content is TextBlock && ((TextBlock)b.Content).Text == "保存设置"));
             var saved = store.Load();
-            Require(saved.CatBreed == "Siamese", "save preferences");
+            Require(launch, "enable startup on save");
+            Require(saved.CatBreed == "Siamese" && saved.Industry == "建筑设计" && saved.DailyTraining, "save preferences");
+            Require(saved.BriefRequest == "关注无障碍改造，写两条" && saved.InterviewScope == "结构力学" &&
+                saved.Difficulty == "资深", "independent natural language preferences");
+            Require(saved.Endpoint == "https://api.deepseek.com/chat/completions" &&
+                store.ReadKey(saved.Endpoint) == "mock.client+key_1234567" && !store.HasSavedKey(ModelHost.Default),
+                "provider-specific encrypted key");
+            store.SetKey(saved.Endpoint,"");
+            Settings();
+            Capture(this, settings);
+            Require(startup().IsChecked == true, "load startup state");
+            startup().IsChecked = false;
+            Press(Controls<Button>(panel).Single(b => b.Content is TextBlock && ((TextBlock)b.Content).Text == "保存设置"));
+            Require(!launch, "disable startup");
             var agenda = new RenderTargetBitmap(424, 692, 96, 96, PixelFormats.Pbgra32);
             Capture(this, agenda);
             Preview(folder, "Agenda", agenda);
-            var samples = new[] { Activity.Rest, Activity.Blink, Activity.Pet, Activity.Wand, Activity.Wand,
-                Activity.Ball, Activity.Ball, Activity.Ball, Activity.Ball, Activity.Wash, Activity.Nap, Activity.Stretch,
-                Activity.Knock, Activity.Knock, Activity.Eat };
-            var times = new[] { 0, .1, .5, CatScene.WandHit, CatScene.WandHit + CatScene.Swing, .75,
-                CatScene.FirstHit, (CatScene.FirstHit + CatScene.SecondHit) / 2, CatScene.SecondHit, .5, 1.6, 1.2, .2, .46, .5 };
+            var samples = (Activity[])Enum.GetValues(typeof(Activity));
             var montage = new RenderTargetBitmap(142 * samples.Length, 152 * Breeds.Length, 96, 96, PixelFormats.Pbgra32);
             for (int i = 0; i < Breeds.Length; i++)
             {
@@ -213,9 +232,17 @@ namespace DayDayUP
                 for (int j = 0; j < samples.Length; j++)
                 {
                     Perform(samples[j]);
-                    Animate(times[j]);
-                    Require(current.Action == samples[j] && (samples[j] == Activity.Rest || current.Blend == 1),
-                        "frame " + samples[j]);
+                    if (film != null)
+                    {
+                        Require(film.Count >= 24 && film.Duration > 0, "multi-frame GIF " + samples[j]);
+                        CheckLoop(film);
+                        var start = film.At(0);
+                        Require(start.PixelWidth == 213 && start.PixelHeight == 189, "full canvas");
+                        if (samples[j] == Activity.Ball || samples[j] == Activity.Knock || samples[j] == Activity.Wand)
+                            Require(film.Count >= 100 && film.Duration == film.Count * 30, "full scene at 30 ms/frame");
+                        Animate(film.Duration * .0005);
+                        Require(kitten.Source != start && activity == samples[j], "frame " + samples[j]);
+                    }
                     Capture(cat, montage, j * 142, i * 152);
                     Animate(10);
                     Require(!elapsed.IsRunning && activity == Activity.Rest, "return to rest");
@@ -223,7 +250,7 @@ namespace DayDayUP
             }
             Preview(folder, "Cats", montage);
             if (folder != null) PreviewActions(folder);
-            data.Anchor = Planner.Key(DateTime.Today.AddDays(1));
+            data.DailyTraining = false;
             var now = DateTime.Now;
             var task = new Appointment { Id = "reminder", Title = "meeting", Date = Planner.Key(now),
                 End = Math.Min(1440, (int)now.TimeOfDay.TotalMinutes + 5) };
@@ -240,6 +267,7 @@ namespace DayDayUP
             PlayWand();
             PreviewKnock();
             Require(eating && !bowl.IsEnabled && data.Food == 0, "protect feeding");
+            if (queued == Activity.Eat) Animate(4);
             Animate(4);
             Require(bowl.IsEnabled && !eating, "enable bowl");
         }

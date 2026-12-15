@@ -1,0 +1,39 @@
+name: 给开发者的建议
+description: 分享使用 DayDayCat 时遇到的问题，或你希望增加的功能。
+title: "[建议] "
+labels: ["feedback"]
+assignees: ["yangchen3519"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢使用 DayDayCat！提交后内容会公开，GitHub 会通知开发者。
+        请勿填写 API Key、私人日程、联系方式或其他敏感信息。上传截图前请遮挡隐私。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关功能
+      multiple: true
+      options:
+        - 桌面小猫与动图
+        - 日历与提醒
+        - 定制日报
+        - 面试训练
+        - 模型接入
+        - 启动与设置
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: 你的建议
+      description: 你在哪个场景遇到了什么问题，希望如何改进？
+      placeholder: 例如，我在看周日程时，希望能快速跳到下一周。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DayDayCat 版本和 Windows 版本（可选）
+      placeholder: 例如 DayDayCat v1.2.0，Windows 11

@@ -10,7 +10,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Shape = System.Windows.Shapes;
 
-namespace DayDayUP
+namespace DayDayCat
 {
     public partial class Widget
     {

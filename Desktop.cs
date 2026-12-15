@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
@@ -17,7 +16,12 @@ using System.Windows.Threading;
 using Tray = System.Windows.Forms;
 using Shape = System.Windows.Shapes;
 
-namespace DayDayUP
+[assembly: AssemblyTitle("DayDayCat")]
+[assembly: AssemblyProduct("DayDayCat")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyInformationalVersion("1.2.0")]
+
+namespace DayDayCat
 {
     static class Desktop
     {
@@ -25,15 +29,23 @@ namespace DayDayUP
         public static void Main()
         {
             bool primary;
-            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\DayDayUP-Show", out primary))
+            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\DayDayCat-Show", out primary))
             {
                 if (!primary) { signal.Set(); return; }
                 try
                 {
+                    foreach (string folder in LocalStore.LegacyFolders)
+                    {
+                        EventWaitHandle previous;
+                        if (!EventWaitHandle.TryOpenExisting(@"Local\" + folder + "-Show", out previous)) continue;
+                        previous.Dispose();
+                        MessageBox.Show("请先保存日程，并从系统托盘退出旧版日历，再打开 DayDayCat。", "DayDayCat");
+                        return;
+                    }
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-                    var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayDayUP");
-                    var widget = new Widget(new LocalStore(directory));
+                    var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                    var widget = new Widget(LocalStore.OpenDefault(localAppData));
                     // Keep the agenda unshown until the user opens it from the cat or tray.
                     app.MainWindow = widget;
                     RegisteredWaitHandle registration = null;
@@ -47,7 +59,7 @@ namespace DayDayUP
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("启动失败，请检查本机数据目录和运行环境。\n" + ex.GetType().Name, "DayDayUP");
+                    MessageBox.Show("启动失败，请检查本机数据目录和运行环境。\n" + ex.GetType().Name, "DayDayCat");
                 }
             }
         }
@@ -102,12 +114,12 @@ namespace DayDayUP
             RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             store = local;
             data = store.Load();
-            try { apiKey = store.ReadKey(); }
+            try { apiKey = store.ReadKey(data.Endpoint); }
             catch (System.Security.Cryptography.CryptographicException) { keyError = "本机密钥无法解密，请在设置中重新填写。"; }
             var assembly = Assembly.GetExecutingAssembly();
             using (var stream = assembly.GetManifestResourceStream("Theme.xaml"))
                 Resources = (ResourceDictionary)XamlReader.Load(stream);
-            Title = "DayDayUP";
+            Title = "DayDayCat";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             ResizeMode = ResizeMode.NoResize;
@@ -254,7 +266,7 @@ namespace DayDayUP
         void StartTray()
         {
             tray = new Tray.NotifyIcon {
-                Text = "DayDayUP", Visible = true,
+                Text = "DayDayCat", Visible = true,
                 Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location)
             };
             tray.MouseClick += (o, e) => { if (e.Button == Tray.MouseButtons.Left) Restore(); };
@@ -305,8 +317,8 @@ namespace DayDayUP
         void Daily()
         {
             if (!data.Auto || String.IsNullOrEmpty(apiKey)) return;
-            if (data.Edition != Planner.Key(today)) RefreshNews();
-            foreach (var entry in data.On(today).Where(e => e.IsTraining && !data.Exercises.ContainsKey(e.Id)))
+            if (data.CurrentDigest.Date != Planner.Key(today) || !data.DigestMatches) RefreshNews();
+            foreach (var entry in data.On(today).Where(e => e.IsTraining && !data.Completed.Contains(e.Id) && data.ExerciseFor(e.Id) == null))
                 Generate(entry);
         }
 
@@ -350,7 +362,7 @@ namespace DayDayUP
             heading.Height = 27;
             var brand = Horizontal();
             brand.Children.Add(Symbol("M2 15 L8 5 L14 15 M12.3 11.6 L15 8 L19 15", 18, "#205989", 2.1));
-            brand.Children.Add(Label("DayDayUP", 12.5, "#22537B", true, 5));
+            brand.Children.Add(Label("DayDayCat", 12.5, "#22537B", true, 5));
             Add(heading, brand);
             pinButton = Tool(Pin, "切换置顶", () => {
                 Topmost = data.Pinned = !Topmost;
@@ -360,9 +372,9 @@ namespace DayDayUP
             });
             PinStyle();
             Add(heading, pinButton, 2);
-            Add(heading, Tool(Sliders, "设置与 OpenAI", () => { if (collapsed) Fold(); Settings(); }), 3);
+            Add(heading, Tool(Sliders, "设置与模型", () => { if (collapsed) Fold(); Settings(); }), 3);
             Add(heading, Tool("M4 11 H16", "收起日程，保留桌面小猫", Hide), 4);
-            Add(heading, Tool(CloseMark, "退出 DayDayUP", Close), 5);
+            Add(heading, Tool(CloseMark, "退出 DayDayCat", Close), 5);
             content.Children.Add(heading);
 
             var date = Horizontal();

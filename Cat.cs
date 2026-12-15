@@ -9,12 +9,12 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-namespace DayDayUP
+namespace DayDayCat
 {
     public partial class Widget
     {
         Window cat;
-        CatScene kitten;
+        Image kitten;
         Button bowl;
         readonly DispatcherTimer idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
         readonly Random motion = new Random();
@@ -22,7 +22,7 @@ namespace DayDayUP
         readonly HashSet<string> reminded = new HashSet<string>();
         const string CatHint = "单击开关日程 · 拖动移动 · 右键摸摸 · 中键玩逗猫棒";
         Appointment deadline;
-        bool eating { get { return activity == Activity.Eat; } }
+        bool eating { get { return activity == Activity.Eat || queued == Activity.Eat; } }
 
         void StartCat()
         {
@@ -42,19 +42,17 @@ namespace DayDayUP
                 cat.Left = desktop.Right - 151;
                 cat.Top = desktop.Bottom - 164;
             }
-            var props = LoadBitmap("Toys.png", 256);
-            kitten = new CatScene {
+            kitten = new Image {
                 Width = 142, Height = 126, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top,
-                ToolTip = CatHint, PaintScene = DrawScene, ClipToBounds = true,
-                Yarn = Crop(props, 0, 0, 128, 128), Feathers = Crop(props, 128, 0, 128, 128)
+                ToolTip = CatHint
             };
             RenderOptions.SetBitmapScalingMode(kitten, BitmapScalingMode.HighQuality);
             container.Children.Add(kitten);
             var controls = Horizontal();
             controls.HorizontalAlignment = HorizontalAlignment.Center;
             controls.VerticalAlignment = VerticalAlignment.Bottom;
-            var wand = Clickable(new Image { Source = kitten.Feathers, Height = 20 }, PlayWand, "玩逗猫棒");
-            var ball = Clickable(new Image { Source = kitten.Yarn, Height = 20 }, PlayBall, "扑球");
+            var wand = Clickable(Symbol("M3 16 L12 4 Q15 1 16 4 Q17 8 12 10 L8 10 M6 13 L10 13", 16, "#138F92"), PlayWand, "玩逗猫棒");
+            var ball = Clickable(Symbol("M9 2 A7 7 0 1 0 9.1 2 M3 7 Q10 6 12 15 M5 3 Q12 5 15 12 M4 13 L10 7", 16, "#D75731"), PlayBall, "扑球");
             wand.Width = ball.Width = 27;
             controls.Children.Add(wand);
             bowl = Clickable(null, Feed);
