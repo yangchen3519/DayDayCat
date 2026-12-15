@@ -16,7 +16,7 @@ namespace DayDayCat
         Window cat;
         Image kitten;
         Button bowl;
-        readonly DispatcherTimer idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
+        readonly DispatcherTimer idleTimer = new DispatcherTimer();
         readonly Random motion = new Random();
         readonly Stopwatch elapsed = new Stopwatch();
         readonly HashSet<string> reminded = new HashSet<string>();
@@ -25,6 +25,11 @@ namespace DayDayCat
         bool eating { get { return activity == Activity.Eat || queued == Activity.Eat; } }
         double CatInsetX { get { return (cat.Width-142)/2; } }
         double CatInsetY { get { return cat.Height-152; } }
+
+        TimeSpan NextIdleInterval()
+        {
+            return TimeSpan.FromMinutes(motion.Next(30, 61));
+        }
 
         void StartCat()
         {
@@ -109,8 +114,9 @@ namespace DayDayCat
             };
             int idle = 0;
             var pastimes = new[] { Activity.Wand, Activity.Wash, Activity.Ball, Activity.Stretch, Activity.Nap };
+            idleTimer.Interval = NextIdleInterval();
             idleTimer.Tick += delegate {
-                idleTimer.Interval = TimeSpan.FromSeconds(motion.Next(7, 14));
+                idleTimer.Interval = NextIdleInterval();
                 if (activity != Activity.Rest || kitten.IsMouseCaptured) return;
                 Perform(idle % 2 == 0 ? pastimes[idle / 2] : Activity.Blink);
                 idle = (idle + 1) % (2 * pastimes.Length);

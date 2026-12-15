@@ -232,6 +232,14 @@ namespace DayDayCat
             setStartup = enabled => { launch = enabled; };
             StartCat();
             Require(cat.Width == 432 && cat.Height == 330, "default build includes jump headroom");
+            Require(idleTimer.IsEnabled && idleTimer.Interval.TotalMinutes >= 30 &&
+                idleTimer.Interval.TotalMinutes <= 60, "first idle action waits 30 to 60 minutes");
+            for (int i = 0; i < 128; i++)
+            {
+                var interval = NextIdleInterval();
+                Require(interval.TotalMinutes >= 30 && interval.TotalMinutes <= 60,
+                    "subsequent idle actions wait 30 to 60 minutes");
+            }
             CheckMotion();
             BuildAgenda();
             Settings();
