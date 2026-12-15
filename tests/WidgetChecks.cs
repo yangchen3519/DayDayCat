@@ -139,11 +139,14 @@ namespace DayDayCat
         {
             // Exercise the same MTA -> WPF dispatcher transfer as visible
             // playback and check that the frozen bitmap is safe to display.
-            var fromWorker = System.Threading.Tasks.Task.Run(() => new CatFilm("Calico.Ball")).GetAwaiter().GetResult();
-            Require(fromWorker.At(0).IsFrozen, "decoded frames cross threads");
+            var fromWorker = System.Threading.Tasks.Task.Run(() => new CatFilm("Calico.Ball", null, true)).GetAwaiter().GetResult();
+            Require(fromWorker.At(0).Image.IsFrozen && fromWorker.At(40).Image.IsFrozen, "decoded frames cross threads");
             CheckLoop(fromWorker);
             PlayWand();
             var first = kitten.Source;
+            Require(AdvanceClock(TimeSpan.FromSeconds(5)) == 0, "no decode time in first frame");
+            Require(Math.Abs(AdvanceClock(TimeSpan.FromMilliseconds(5017))-.017) < .0001, "normal render cadence");
+            Require(AdvanceClock(TimeSpan.FromMilliseconds(5167)) <= .051, "bound frame loss on a render stall");
             Animate(.48);
             Require(activity == Activity.Wand && kitten.Source != first, "animated GIF advances");
             PlayBall();
@@ -154,7 +157,47 @@ namespace DayDayCat
             Require(activity == Activity.Rest && !elapsed.IsRunning && film == null, "release rendering at rest");
         }
 
-        static void CheckLoop(CatFilm clip)
+        // Follow visible pixels from the handle to the blue plume. Limit
+        // the search to the left of the stage so a paw cannot bridge a gap.
+        static bool CordConnected(CatFrame frame, int scale)
+        {
+            BitmapSource image = frame.Image;
+            if (scale != 150)
+                image = new TransformedBitmap(image, new ScaleTransform(scale/150.0, scale/150.0));
+            int left = frame.X*scale/100, top = frame.Y*scale/100;
+            int w = Math.Min(image.PixelWidth, 250*scale/150-left);
+            int h = Math.Min(image.PixelHeight, 415*scale/150-top);
+            if (w <= 0 || h <= 0) return false;
+            byte[] data = new byte[w*h*4];
+            image.CopyPixels(new Int32Rect(0,0,w,h), data, 4*w, 0);
+            var queue = new Queue<int>();
+            for (int y = Math.Max(0,145*scale/150-top); y < Math.Min(h,213*scale/150-top); y++)
+                for (int x = 0; x < Math.Min(w,132*scale/150-left); x++)
+                {
+                    int p = y*w+x;
+                    if (data[4*p+3] < 90) continue;
+                    data[4*p+3] = 0;
+                    queue.Enqueue(p);
+                }
+            int blue = 0;
+            while (queue.Count > 0)
+            {
+                int p = queue.Dequeue(), x = p%w, y = p/w;
+                if (y+top >= 196*scale/150 && data[4*p]-data[4*p+2] > 19 &&
+                    data[4*p]-data[4*p+1] > 6 && ++blue >= 8) return true;
+                for (int row = Math.Max(0,y-1); row <= Math.Min(h-1,y+1); row++)
+                    for (int col = Math.Max(0,x-1); col <= Math.Min(w-1,x+1); col++)
+                    {
+                        int i = row*w+col;
+                        if (data[4*i+3] < 90) continue;
+                        data[4*i+3] = 0;
+                        queue.Enqueue(i);
+                    }
+            }
+            return false;
+        }
+
+        static void CheckLoop(CatFilm clip, string wandBreed = null)
         {
             var start = clip.At(0);
             var previousFrame = start;
@@ -162,16 +205,24 @@ namespace DayDayCat
             {
                 var scheduled = clip.At(i * 1000.0 / 60);
                 Require(!Object.ReferenceEquals(scheduled, previousFrame), "advance at every 60Hz boundary");
+                Require(scheduled.X >= 0 && scheduled.Y >= 0 && scheduled.X+scheduled.Width <= 432 &&
+                    scheduled.Y+scheduled.Height <= 304 && scheduled.Image.IsFrozen, "valid frozen exposure");
+                Require(scheduled.X%4 == 0 && scheduled.Y%4 == 0 && scheduled.Width%4 == 0 && scheduled.Height%4 == 0,
+                    "integer device-pixel origin and extent at 100, 125, 150 and 200 percent");
+                if (i < clip.Count-1)
+                    Require(scheduled.Image.PixelWidth*2 == scheduled.Width*3 &&
+                        scheduled.Image.PixelHeight*2 == scheduled.Height*3 &&
+                        scheduled.Image.Format == PixelFormats.Pbgra32,"144 dpi true-colour animation");
+                // Skip only the intentional fades to/from the seated portrait.
+                if (wandBreed != null && i >= 14 && i < clip.Count-17)
+                    foreach (int scale in new[] {100,125,150,200})
+                        Require(CordConnected(scheduled, scale),
+                            "wand cord " + wandBreed + " frame " + i + " scale " + scale);
                 previousFrame = scheduled;
             }
-            int stride = (start.PixelWidth * start.Format.BitsPerPixel + 7) / 8;
-            byte[] a = new byte[stride * start.PixelHeight], b = new byte[a.Length];
-            start.CopyPixels(a, stride, 0);
-            clip.At(clip.Duration - 1).CopyPixels(b, stride, 0);
-            if (start.PixelWidth == 213)
-                Require(a.SequenceEqual(b), "seated first and last GIF frames match");
-            clip.At(clip.Duration * .42).CopyPixels(b, stride, 0);
-            Require(!a.SequenceEqual(b), "action differs from rest");
+            Require(start.Image.PixelWidth == 288 && start.Image.PixelHeight == 256, "2x portrait");
+            Require(start == clip.At(clip.Duration - 1), "begin and end on the same seated frame");
+            Require(start != clip.At(clip.Duration * .42), "action differs from rest");
         }
 
         void CheckWidget(string folder)
@@ -243,23 +294,22 @@ namespace DayDayCat
             var montage = new RenderTargetBitmap(142 * samples.Length, 152 * Breeds.Length, 96, 96, PixelFormats.Pbgra32);
             for (int i = 0; i < Breeds.Length; i++)
             {
+                Console.WriteLine("Checking motion for " + Breeds[i]);
                 ShowBreed(Breeds[i]);
                 for (int j = 0; j < samples.Length; j++)
                 {
                     Perform(samples[j]);
                     if (film != null)
                     {
-                        Require(film.Count >= 24 && Math.Abs(film.Duration - film.Count*1000.0/60) < 1, "60 Hz GIF timeline " + samples[j]);
-                        CheckLoop(film);
+                        Require(film.Count >= 24 && Math.Abs(film.Duration - film.Count*1000.0/60) < 1, "60 Hz timeline " + samples[j]);
+                        CheckLoop(film, samples[j] == Activity.Wand ? Breeds[i] : null);
                         var start = film.At(0);
-                        int width = samples[j] == Activity.Ball ? 432 : samples[j] == Activity.Wand ? 352 : 280;
-                        int height = samples[j] == Activity.Ball ? 304 : samples[j] == Activity.Wand ? 212 : 172;
-                        Require(start.PixelWidth == width && start.PixelHeight == height,
-                            "video canvas " + Breeds[i] + " " + samples[j]);
+                        Require(start == Seated(Breeds[i]) && start.Image == kitten.Source,
+                            "shared idle pose " + Breeds[i] + " " + samples[j]);
                         if (samples[j] == Activity.Ball || samples[j] == Activity.Knock || samples[j] == Activity.Wand)
                             Require(film.Count >= 180 && Math.Abs(film.Duration-film.Count*1000.0/60)<1, "60 Hz interactive timeline");
                         Animate(film.Duration * .0005);
-                        Require(kitten.Source != start && activity == samples[j], "frame " + samples[j]);
+                        Require(kitten.Source != start.Image && activity == samples[j], "frame " + samples[j]);
                     }
                     Capture(cat, montage, j * 142, i * 152);
                     Animate(15);

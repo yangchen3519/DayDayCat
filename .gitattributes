@@ -1,0 +1,5 @@
+*.cmd text eol=crlf
+*.vbs text eol=crlf
+*.motion binary
+*.png binary
+*.ico binary

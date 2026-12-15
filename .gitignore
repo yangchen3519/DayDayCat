@@ -1,11 +1,3 @@
 /DayDayCat.exe
-/DayDayCat.next.exe
 /DayDayCat.pdb
-/tests/PlannerChecks.exe
-/tests/WidgetChecks.exe
-/tools/CatFilms.exe
-/VideoFilms/
-/IllustratedFilms/
-/tools/PackShot.exe
-/tools/VideoFrames.exe
-/tools/RestingClip.exe
+/build/

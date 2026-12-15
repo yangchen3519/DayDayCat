@@ -2,9 +2,9 @@
 
 Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领取猫粮。可以让模型按你的要求写日报，或针对某个岗位练习面试。
 
-| 逗猫棒 | 扑球 | 敲碗 |
+| 三花 | 橘白 | 英短蓝猫 |
 | :---: | :---: | :---: |
-| ![三花追羽毛](Films/Calico/Wand.gif) | ![橘白扑毛线球](Films/Ginger/Ball.gif) | ![蓝猫敲碗](Films/Blue/Knock.gif) |
+| ![三花](assets/motion/Calico/Rest.png) | ![橘白](assets/motion/Ginger/Rest.png) | ![英短蓝猫](assets/motion/Blue/Rest.png) |
 
 ## 启动
 
@@ -51,9 +51,28 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 数据目录为 `%LOCALAPPDATA%\DayDayCat`。首次启动时若新目录不存在，会从旧版 DayDayUP 或 DailyCATch 迁移数据。两份都存在时沿用最近保存的 `planner.json` 所在目录，另一份不动。已有新目录不会被覆盖。密钥通过当前 Windows 账户的 DPAPI 加密后单独保存在本机。
 
+## 项目目录
+
+| 位置 | 用途 |
+| --- | --- |
+| `src/desktop/` | 桌面窗口、托盘、设置和交互面板 |
+| `src/planner/` | 日历、日程和本地数据存储 |
+| `src/pet/` | 小猫交互、动作调度和帧解码 |
+| `src/models/` | 模型配置和接口请求 |
+| `assets/ui/` | 界面主题、图标和山景 |
+| [assets/cats/](assets/cats/) | 九种猫的原图和图集说明 |
+| [assets/motion/](assets/motion/) | 按品种存放的待机图和动作文件 |
+| `tests/` | 自动测试和测试入口 |
+| `tools/` | 动画制作工具源码 |
+| `build/` | 本地生成的测试和工具程序，可重新编译 |
+
+主程序 `DayDayCat.exe`、启动脚本 `Start-DayDayCat.vbs` 和构建脚本 `build.cmd` 位于根目录。Git 只跟踪源码、素材、脚本和文档。可直接运行的 EXE 通过发布页分发。
+
 ## 动画与测试
 
-主分支默认嵌入 `Films` 中九种猫的 81 段透明 GIF。素材以原猫照片为参考，用 Wan 2.2 生成视频，经过剪辑、去绿幕、补帧和局部动作修正。猫和玩具在同一帧中，扑球时会预留跳跃空间，打盹时会模拟胸腹呼吸。程序按 60 fps 的时间线播放，后台解码并预载下一个动作，回到待机后停止逐帧刷新。独立 GIF 文件使用 20 毫秒帧间隔，直接打开时会慢一些。编译和播放无需模型服务或联网。
+构建时会嵌入 `assets/motion/` 里的 9 张待机 PNG 和 81 段动作。待机图来自原始猫咪图集，保留 2 倍像素。动作以原猫为参考，用 Wan 2.2 生成视频，再从去绿幕、补帧后的透明图序列制作。动作帧保留 1.5 倍像素，猫和玩具在同一画面中。
+
+每段动作都从同一品种的待机图开始并回到这张图。逗猫棒、敲碗、扑球、伸懒腰和吃饭都按视频中的时间顺序播放，包含起势、接触或伸展，以及收回动作。打盹复用蜷起的过程来起身。播放器按 60 fps 时间线预读，每批 12 帧。绘制短时中断时，下一次最多前进两帧，避免直接跳过接触动作。回到待机后停止刷新。编译和播放都无需联网。
 
 运行 `tests\check.cmd` 检查日程、模型请求、设置、旧版迁移、自启开关、提醒与投喂，并用 WPF 离屏渲染九种小猫。测试使用临时数据、模拟模型接口和模拟启动项。可传入已存在的输出目录导出设置页、日历、各动作帧和动画预览。
 
@@ -63,6 +82,10 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 ## 动画制作工具
 
-保留了原始二维动画生成工具供对照。运行 `tools\make-films.cmd` 会把二维版本写入独立目录 `IllustratedFilms`，也可以指定单个品种，例如 `tools\make-films.cmd Calico`。生成全部品种后，运行 `build.cmd staged illustrated` 即可单独编译二维版，不会覆盖默认素材。
+视频处理工具使用 .NET Framework 和 FFmpeg。从绿幕视频导出 BGRA 原始帧后，用 `tools/VideoFrames.cs` 将绿幕转成透明通道并导出逐帧 PNG。`tools/RestingClip.cs` 为睡姿增加呼吸周期。两个工具均可单独编译，需引用 `System.Drawing.dll`。
 
-视频处理工具使用 .NET Framework 和 FFmpeg。先将绿幕视频补帧至 60 fps，并导出 BGRA 原始帧。`tools/VideoFrames.cs` 将绿幕转成透明通道并导出逐帧 PNG。`tools/RestingClip.cs` 为睡姿增加呼吸周期。`tools/PackShot.cs` 将 PNG 序列按坐姿位置对齐，为桌面程序打包完整 GIF。抽帧和打包工具需要分别与 `tools/FilmGif.cs` 一起编译。原始视频和云端生成环境不随仓库分发。
+在仓库根目录运行 `build.cmd tools` 将三个工具编译到 `build\tools\`。使用 `build\tools\PackMotion.exe <透明帧目录> assets\motion [品种] [动作]` 打包。每个序列从 `0000.png` 开始连续编号，目录名见 `PackMotion.Folder`。
+
+五项基础动作使用 `Full/<品种>-<动作>` 下的 48 fps 透明帧。先在 24 fps 原片的相邻帧之间各补一帧，再抠图并按 60 fps 时间线取样。扑球时，工具从同一镜头中提取接触前、放爪后的毛线球，修正进场和自由滚动轨迹，保留猫爪接触期间的画面。更换母版时应重新核对 `Yarn` 的取样时间和分离位置。其余四项动作使用 60 fps 透明帧。
+
+打包工具按画面中心和脚底位置对齐，裁去透明边距，将 JPEG 颜色、无损压缩的透明度和帧索引写入 `.motion`。重新制作动作需要本地母版，仓库不分发原始视频或云端生成环境。使用已有的动作资源时，运行 `build.cmd` 即可更新根目录的 `DayDayCat.exe`。

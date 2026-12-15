@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -13,19 +12,17 @@ static class VideoFrames
 
     static int Main(string[] args)
     {
-        if (args.Length!=5)
+        if (args.Length!=4 && args.Length!=5)
         {
-            Console.Error.WriteLine("VideoFrames raw.bgra width height output-directory fps");
+            Console.Error.WriteLine("VideoFrames raw.bgra width height output-directory [fps]");
             return 2;
         }
         int w=Int32.Parse(args[1]),h=Int32.Parse(args[2]);
         string root=args[3];
-        int fps=Int32.Parse(args[4]);
+        int fps=args.Length==5?Int32.Parse(args[4]):60;
         if(fps<1 || fps>120) throw new ArgumentOutOfRangeException("fps");
-        int ticks=0;
         Directory.CreateDirectory(root);
         var raw=new byte[checked(w*h*4)];
-        var film=new FilmGif();
         int count=0; double worst=0;
         using(var stream=File.OpenRead(args[0]))
         using(var image=new Bitmap(w,h,PixelFormat.Format32bppArgb))
@@ -68,26 +65,10 @@ static class VideoFrames
                 Marshal.Copy(raw,0,bits.Scan0,raw.Length);
                 image.UnlockBits(bits);
                 image.Save(Path.Combine(root,count.ToString("D4")+".png"),ImageFormat.Png);
-                using(var thumb=new Bitmap(213,189))
-                {
-                    using(var g=Graphics.FromImage(thumb))
-                    {
-                        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                        g.PixelOffsetMode=PixelOffsetMode.Half;
-                        float scale=Math.Min(213f/w,189f/h);
-                        g.DrawImage(image,(213-w*scale)/2,(189-h*scale)/2,w*scale,h*scale);
-                    }
-                    // Round cumulative presentation timestamps. Browser GIF
-                    // decoders clamp a 1 cs delay, so skip surplus frames above
-                    // 50 Hz. Every source frame remains in the PNG sequence.
-                    int end=(int)Math.Round((count+1)*100.0/fps);
-                    if(end-ticks>=2) { film.Add(thumb,end-ticks); ticks=end; }
-                }
                 count++;
             }
         }
-        film.Save(Path.Combine(root,"Ball.gif"));
-        Console.WriteLine("Decoded {0} frames. Highest opaque border fraction: {1:P2}",count,worst);
+        Console.WriteLine("Decoded {0} frames at {1} fps. Highest opaque border fraction: {2:P2}",count,fps,worst);
         return 0;
     }
 }

@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace DayDayCat
+{
+    public partial class Widget
+    {
+        static readonly string[] Breeds = { "Calico", "Ragdoll", "Siamese", "Tabby", "Blue", "Ginger", "Tuxedo", "Black", "Bangs" };
+        static readonly string[] BreedNames = { "三花", "灰白布偶", "暹罗", "虎皮", "英短蓝猫", "橘白", "奶牛猫", "黑猫", "八嘎猫" };
+        static string BreedName(string id) { return BreedNames[Array.IndexOf(Breeds, id)]; }
+
+        enum Activity { Rest, Blink, Pet, Eat, Wand, Ball, Stretch, Wash, Nap, Knock }
+        readonly Dictionary<string, CatFrame> portraits = new Dictionary<string, CatFrame>();
+        string activeBreed;
+        Activity activity, queued;
+        CatFilm film;
+        string preparedName;
+        Task<CatFilm> prepared;
+        int loadGeneration;
+
+        CatFrame Seated(string breed)
+        {
+            CatFrame portrait;
+            if (!portraits.TryGetValue(breed, out portrait))
+                portraits[breed] = portrait = CatFilm.Rest(breed);
+            return portrait;
+        }
+
+        BitmapSource Portrait(string breed) { return Seated(breed).Image; }
+
+        void Picture(CatFrame frame)
+        {
+            if (frame.Image == kitten.Source) return;
+            if (frame.Width != kitten.Width || frame.Height != kitten.Height)
+            {
+                kitten.Width = frame.Width;
+                kitten.Height = frame.Height;
+            }
+            if (kitten.Margin.Left != frame.X || kitten.Margin.Top != frame.Y)
+                kitten.Margin = new System.Windows.Thickness(frame.X,frame.Y,0,0);
+            kitten.Source = frame.Image;
+        }
+
+        Task<CatFilm> Prepare(string name)
+        {
+            var rest = Seated(activeBreed);
+            return Task.Run(() => new CatFilm(name, rest, true));
+        }
+
+        void ShowBreed(string breed)
+        {
+            if (cat == null) return;
+            if (Array.IndexOf(Breeds, breed) < 0) breed = Breeds[0];
+            if (breed == activeBreed) return;
+            activeBreed = breed;
+            cat.Title = "DayDayCat · " + BreedName(breed);
+            if (activity == Activity.Rest) Picture(Seated(breed));
+            else LoadClip(playhead);
+        }
+
+        void Perform(Activity next)
+        {
+            if (cat == null || eating || next == Activity.Rest) return;
+            if (activity == Activity.Rest) { StartFilm(next); return; }
+            // Finish the recovery at its original speed and join at rest.
+            queued = next;
+            if (cat.IsVisible && preparedName != activeBreed + "." + next)
+            {
+                string name = activeBreed + "." + next;
+                preparedName = name;
+                prepared = Prepare(name);
+            }
+        }
+
+        void StartFilm(Activity next)
+        {
+            activity = next;
+            queued = Activity.Rest;
+            LoadClip(0);
+        }
+
+        double playhead;
+        TimeSpan? previousRender;
+
+        async void LoadClip(double start)
+        {
+            string name = activeBreed + "." + activity;
+            int generation = ++loadGeneration;
+            CompositionTarget.Rendering -= RenderMotion;
+            elapsed.Reset();
+            playhead = start;
+            film = null;
+            var pending = preparedName == name ? prepared : null;
+            prepared = null;
+            preparedName = null;
+            // Decode a short lead-in off the UI thread. Offscreen tests seek synchronously.
+            CatFilm loaded;
+            try
+            {
+                loaded = cat.IsVisible ? await (pending ?? Prepare(name)) : new CatFilm(name, Seated(activeBreed));
+            }
+            catch (Exception)
+            {
+                if (generation == loadGeneration && cat != null)
+                {
+                    StopMotion();
+                    Notify("动画载入失败，请检查程序文件。");
+                }
+                return;
+            }
+            if (generation != loadGeneration || cat == null) return;
+            film = loaded;
+            Picture(film.At(start * 1000));
+            previousRender = null;
+            CompositionTarget.Rendering += RenderMotion;
+            elapsed.Restart();
+        }
+
+        double AdvanceClock(TimeSpan time)
+        {
+            // A delayed render (e.g. a window move or a machine waking up)
+            // must not jump past the paw contact to catch up with wall time.
+            if (previousRender.HasValue)
+                playhead += Math.Max(0, Math.Min(2.0/60, (time-previousRender.Value).TotalSeconds));
+            previousRender = time;
+            return playhead;
+        }
+
+        void RenderMotion(object sender, EventArgs args)
+        {
+            var time = ((RenderingEventArgs)args).RenderingTime;
+            try { Animate(AdvanceClock(time)); }
+            catch (Exception)
+            {
+                StopMotion();
+                Notify("动画帧读取失败，请检查程序文件。");
+            }
+        }
+
+        void Animate(double seconds)
+        {
+            if (film == null) return;
+            if (seconds * 1000 < film.Duration)
+            {
+                var picture = film.At(seconds * 1000);
+                Picture(picture);
+            }
+            else if (queued != Activity.Rest) StartFilm(queued);
+            else StopMotion();
+        }
+
+        void StopMotion()
+        {
+            loadGeneration++;
+            playhead = 0;
+            previousRender = null;
+            prepared = null;
+            preparedName = null;
+            CompositionTarget.Rendering -= RenderMotion;
+            elapsed.Reset();
+            activity = queued = Activity.Rest;
+            film = null;
+            Picture(Seated(activeBreed));
+            bowl.IsEnabled = true;
+        }
+    }
+}
