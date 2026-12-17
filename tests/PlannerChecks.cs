@@ -13,6 +13,7 @@ static class PlannerChecks
 
     static void Main()
     {
+        CheckTodos();
         CheckOverlapsAndFood();
         CheckDataDirectory();
         CheckPreferences();
@@ -89,6 +90,47 @@ static class PlannerChecks
         Check(p.ForDays(first, 366).Sum(d => d.Count) == counts.Sum(), "History matches day lists");
     }
 
+    static void CheckTodos()
+    {
+        var p = new Planner();
+        var midnight = new DateTime(2028, 3, 1);
+        var day = new Todo { Id = "todo-day", Date = "2028-02-29" };
+        var early = new Todo { Id = "todo-early", Date = day.Date, Minute = 75 };
+        p.Todos.Add(day);
+        p.Todos.Add(early);
+        Check(day.Deadline() == midnight && early.Deadline() == midnight.AddDays(-1).AddMinutes(75),
+            "A date-only deadline includes the whole day");
+        Check(p.OrderedTodos().First() == early && p.On(midnight.AddDays(-1)).Count == 0,
+            "Overdue tasks stay first and occupy no calendar slots");
+        Check(day.Alert(midnight.AddMinutes(-1441)) == 0 && day.Alert(midnight.AddDays(-1)) == 1440 &&
+            day.Alert(midnight.AddHours(-1)) == 60 && day.Alert(midnight.AddMinutes(-10)) == 10 &&
+            day.Alert(midnight) == 0, "Reminder boundaries");
+        day.Reminder = 60;
+        Check(day.Alert(midnight.AddMinutes(-61)) == 0 && day.Alert(midnight.AddMinutes(-3)) == 60, "Single reminder");
+        day.Reminder = 0;
+        Check(day.Alert(midnight.AddMinutes(-5)) == 0, "Mute reminders");
+        day.Reminder = -1;
+        Check(p.ToggleTodo(day) && p.Food == 1 && day.Alert(midnight.AddMinutes(-1)) == 0 &&
+            p.OrderedTodos(true).Single() == day, "Early completion rewards and silences task");
+        Check(!p.ToggleTodo(day) && !p.ToggleTodo(day) && p.Food == 1, "No duplicate reward");
+        var first = new Appointment { Id = "first", Date = early.Date, Start = 0, End = 75, TodoId = early.Id };
+        var next = new Appointment { Id = "next", Date = "2028-03-01", Start = 30, End = 90, TodoId = early.Id };
+        p.Edits[next.Id] = next;
+        p.Edits[first.Id] = first;
+        Check(p.Sessions(early).First() == first && !Planner.PastDeadline(first, early) &&
+            Planner.PastDeadline(next, early), "Sessions ordered, deadline inclusive");
+        Check(p.FutureSessions(early, midnight).Single() == next, "Cancel only unstarted sessions");
+        Check(p.Toggle(next, midnight.AddDays(-2)) && !early.Done && p.FutureSessions(early, midnight).Count == 0,
+            "Early session independent of task and retained after completion");
+        Check(!p.Toggle(next, midnight) && !p.Toggle(next, midnight) && p.ToggleTodo(early) && p.Food == 3,
+            "Each session and parent reward once");
+        p.DeleteTodo(early, false);
+        Check(p.Edits.Count == 2 && next.TodoId == null && first.TodoId == null, "Keep sessions on delete");
+        first.TodoId = day.Id;
+        p.DeleteTodo(day, true);
+        Check(p.Edits.Values.Single() == next, "Remove only linked sessions on delete");
+    }
+
     static void CheckPlannerFiles()
     {
         string temp = Path.Combine(Path.GetTempPath(), "DayDayCat-format-" + Guid.NewGuid().ToString("N"));
@@ -103,10 +145,15 @@ static class PlannerChecks
             p.Edits["training-2028-01-20"] = null;
             p.Edits[id] = new Appointment { Id = id, Date = "2028-03-02", Notes = notes, Start = 480, End = 540 };
             p.Completed.Add(id);
+            p.Todos.Add(new Todo { Id = "todo-test", Date = "2028-02-29", Minute = 730, LastReminder = 60, Notes = notes });
             p.Rewarded.Add(id);
             p.Exercises[id] = new Exercise { Draft = notes, Reviews = { new Review { Answer = notes } } };
             p.Digests[p.Industry] = new Digest { Request = notes, Stories = { new Article { Summary = notes } } };
             var js = LocalStore.Json();
+            var legacy = js.Deserialize<System.Collections.Generic.Dictionary<string, object>>(js.Serialize(p));
+            legacy.Remove("Todos");
+            File.WriteAllText(path, js.Serialize(legacy));
+            Check(store.Load().Todos.Count == 0 && store.Load().Food == 12, "Open planner from before todos");
             File.WriteAllText(path, js.Serialize(p), System.Text.Encoding.UTF8);
             var loaded = store.Load();
             store.Save(loaded);
@@ -116,6 +163,8 @@ static class PlannerChecks
                     copy.Pinned && !copy.Auto, "Preserve settings and coordinates");
                 Check(copy.Completed.Single() == id && copy.Rewarded.Single() == id &&
                     copy.DailyRewardsMigrated && copy.Food == 12, "Preserve rewards");
+                Check(copy.Todos.Single().Minute == 730 && copy.Todos[0].LastReminder == 60 &&
+                    copy.Todos[0].Notes == notes, "Preserve todos and reminder progress");
                 Check(copy.Edits["training-2028-01-20"] == null && copy.Edits[id].Notes == notes &&
                     copy.MonthCounts(2028)[2] == 1, "Preserve deleted and moved sessions");
                 Check(copy.Exercises[id].Draft == notes && copy.Exercises[id].Reviews.Single().Answer == notes &&

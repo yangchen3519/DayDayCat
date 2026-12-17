@@ -12,6 +12,10 @@ if /i "%~1"=="tools" (
   exit /b 0
 )
 set "target=/target:winexe /out:DayDayCat.exe"
+if /i "%~1"=="stage" (
+  if not exist "build\stage\" mkdir "build\stage" || exit /b 1
+  set "target=/target:winexe /out:build\stage\DayDayCat.exe"
+)
 if /i "%~1"=="test" (
   if not exist "build\tests\" mkdir "build\tests" || exit /b 1
   set "target=/target:exe /out:build\tests\WidgetChecks.exe /main:DayDayCat.Widget tests\WidgetChecks.cs"
@@ -31,7 +35,7 @@ for %%D in (Calico Ragdoll Siamese Tabby Blue Ginger Tuxedo Black Bangs) do (
   /reference:"%fx%\WPF\WindowsBase.dll" /reference:System.Xaml.dll /reference:System.Security.dll ^
   /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Net.Http.dll /reference:System.Runtime.Serialization.dll ^
   /reference:System.Web.Extensions.dll /reference:System.Core.dll ^
-  src\planner\Store.cs src\planner\Calendar.cs src\models\ModelSettings.cs src\models\ModelClient.cs ^
+  src\planner\Store.cs src\planner\Calendar.cs src\planner\Todos.cs src\planner\Scheduling.cs src\models\ModelSettings.cs src\models\ModelClient.cs ^
   src\desktop\Desktop.cs src\desktop\Panels.cs src\pet\Cat.cs src\pet\CatMotion.cs src\pet\MotionFrames.cs
 if errorlevel 1 exit /b 1
 if /i "%~1"=="perf" build\tests\PerformanceChecks.exe

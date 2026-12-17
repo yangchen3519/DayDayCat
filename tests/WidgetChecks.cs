@@ -264,6 +264,119 @@ namespace DayDayCat
             Require(viewer.VerticalOffset == 0, "one wheel notch returns to start");
         }
 
+        void CheckTodos(string folder)
+        {
+            toast.Visibility = Visibility.Collapsed;
+            Action<string> click = text => Press(Controls<Button>(panel).Single(b =>
+                b.Content is TextBlock && ((TextBlock)b.Content).Text == text));
+            Action<string> preview = name => {
+                var image = new RenderTargetBitmap(424, 692, 96, 96, PixelFormats.Pbgra32);
+                Capture(this, image);
+                Preview(folder, name, image);
+            };
+            NewTodo(today.AddDays(3));
+            preview("TodoEditor");
+            var fields = Controls<TextBox>(panel).ToList();
+            var title = fields.Single(t => t.MaxLength == 120);
+            title.Text = "完成架构设计文档";
+            click("日程");
+            click("待办");
+            var clock = fields.Single(t => t.MaxLength == 5);
+            clock.Text = "27:00";
+            click("保存待办");
+            Require(data.Todos.Count == 0 && panel != null, "reject invalid deadline");
+            clock.Text = "18:45";
+            click("保存待办");
+            toast.Visibility = Visibility.Collapsed;
+            var todo = data.Todos.Single();
+            Require(store.Load().Todos.Single().Minute == 1125 && todo.Title == title.Text, "save precise deadline");
+            EditTodo(todo, null);
+            preview("TodoEdit");
+            Controls<TextBox>(panel).Single(t => t.MaxLength == 5).Clear();
+            click("保存待办");
+            Require(todo.Minute == null, "date only");
+            string[] titles = { "提交综合报告", "整理组会 PPT", "确认设计方案", "阅读论文" };
+            for (int i = 0; i < titles.Length; i++)
+                SaveTodo(null, today.AddDays(i == 3 ? 10 : i - 1), titles[i], Tags[i], "", "", 0);
+            preview("Todos");
+            Require(todoStrip.Children.Count == 6 && timeline.ViewportHeight > 100, "four tasks and visible timeline");
+            Press(Controls<Button>(todoStrip).Single(b => (string)b.ToolTip == "收起待办"));
+            Require(todoStrip.Children.Count == 2, "collapse tasks");
+            TodoList(false);
+            preview("TodoList");
+            Press(Controls<Button>(panel).First(b => b.ToolTip as string == "完成待办"));
+            Require(data.Food == 1 && data.OrderedTodos(true).Count() == 1, "reward task from list");
+            preview("TodoPending");
+            click("已完成 1");
+            preview("TodoDone");
+            Press(Controls<Button>(panel).Single(b => b.ToolTip as string == "撤销完成"));
+            Require(!data.OrderedTodos(true).Any(), "undo from history");
+            ClosePage();
+            var soon = DateTime.Now.AddMinutes(5);
+            SaveTodo(null, soon.Date, "检查提醒", Tags[0], "", soon.ToString("HH:mm"), -1);
+            Require(urgentTodo && store.Load().Todos.Last().LastReminder == 10 &&
+                kitten.ToolTip.ToString().Contains("检查提醒"), "urgent task and persisted reminder");
+            CompleteTodo(data.Todos.Last());
+            Require(!urgentTodo, "clear urgent task");
+            toast.Visibility = Visibility.Collapsed;
+            todosCollapsed = false;
+            DrawTodos();
+            Pick(today);
+            preview("ScheduleStart");
+            var grid = (Canvas)timeline.Content;
+            Require(DropTarget(grid, new Point(1, 200), todo, null) == null, "ignore ruler");
+            var ghost = DropPreview(grid);
+            var block = DropTarget(grid, new Point(Gutter + 5, 9 * Hour + 12), todo, null, ghost);
+            preview("SchedulePreview");
+            Require(ghost.Height == Hour && Canvas.GetTop(ghost) == 9 * Hour + 8 &&
+                data.Sessions(todo).Count == 0, "preview before commit");
+            grid.Children.Remove(ghost);
+            Require(block.Start == 540 && block.End == 600 && block.TodoId == todo.Id, "snap day and link");
+            SaveDrop(block);
+            preview("ScheduleDay");
+            grid = (Canvas)timeline.Content;
+            var resized = DropTarget(grid, new Point(Gutter + 5, 10.5 * Hour + 8), null, block);
+            Require(resized.End == 630 && resized.Id == block.Id && resized.TodoId == todo.Id, "resize session");
+            SaveDrop(resized);
+            Pick(today, 1);
+            preview("ScheduleWeek");
+            grid = (Canvas)timeline.Content;
+            var last = grid.Children.OfType<Canvas>().Last();
+            ghost = DropPreview(grid);
+            DropTarget(grid, new Point(Canvas.GetLeft(last) + 2, 9.5 * Hour + 8), todo, null, ghost);
+            preview("ScheduleWeekPreview");
+            Require(ghost.Width == last.Width && Canvas.GetLeft(ghost) == Canvas.GetLeft(last), "week preview");
+            grid.Children.Remove(ghost);
+            var sunday = DropTarget(grid, new Point(Canvas.GetLeft(last) + 2, 24 * Hour), todo, null);
+            Require(sunday.Start == 1410 && sunday.End == 1440 &&
+                Planner.Day(sunday.Date).DayOfWeek == DayOfWeek.Sunday, "week column and midnight limit");
+            SaveDrop(sunday);
+            Require(store.Load().Sessions(todo).Count == 2, "persist multiple sessions");
+            ToggleDone(resized);
+            Require(!todo.Done && Totals(data.Sessions(todo)).Contains("1 小时 30 分钟"), "independent totals");
+            toast.Visibility = Visibility.Collapsed;
+            TodoDetails(todo);
+            preview("ScheduleDetails");
+            Press(Controls<Button>(panel).First(b => b.ToolTip as string == "定位到日程"));
+            preview("ScheduleJump");
+            Require(view == 0 && selected == today && panel == null, "jump to linked day");
+            Press(Controls<Button>(calendar).First(b => (b.ToolTip as string ?? "").StartsWith("查看关联待办")));
+            preview("ScheduleParent");
+            Require(page == "details", "jump to parent");
+            Func<ComboBox> links = () => Controls<ComboBox>(panel).Single(b =>
+                b.Items.OfType<ComboBoxItem>().Any(i => i.Tag as string == todo.Id));
+            Editor(resized);
+            preview("ScheduleEdit");
+            links().SelectedIndex = 0;
+            click("保存日程");
+            Require(data.Sessions(todo).Count == 1, "unlink without deleting");
+            Editor(data.Edits[resized.Id]);
+            preview("ScheduleRelink");
+            links().SelectedValue = todo.Id;
+            click("保存日程");
+            Require(store.Load().Sessions(todo).Count == 2, "manually relink");
+        }
+
         void CheckWidget(string folder)
         {
             bool launch = false;
@@ -386,6 +499,9 @@ namespace DayDayCat
             if (queued == Activity.Eat) Animate(10);
             Animate(10);
             Require(bowl.IsEnabled && !eating, "enable bowl");
+            data.Edits.Remove(task.Id);
+            DrawCalendar();
+            CheckTodos(folder);
         }
     }
 }

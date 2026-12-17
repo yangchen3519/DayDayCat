@@ -22,6 +22,7 @@ namespace DayDayCat
         readonly HashSet<string> reminded = new HashSet<string>();
         const string CatHint = "单击开关日程 · 拖动移动 · 右键摸摸 · 中键玩逗猫棒";
         Appointment deadline;
+        bool urgentTodo;
         bool eating { get { return activity == Activity.Eat || queued == Activity.Eat; } }
         double CatInsetX { get { return (cat.Width-142)/2; } }
         double CatInsetY { get { return cat.Height-152; } }
@@ -144,7 +145,8 @@ namespace DayDayCat
             {
                 PositionAgenda();
                 Restore();
-                if (deadline != null && panel == null)
+                if (urgentTodo && panel == null) TodoList(false);
+                else if (deadline != null && panel == null)
                 {
                     selected = today;
                     view = 0;
@@ -177,19 +179,40 @@ namespace DayDayCat
         void CheckDeadlines()
         {
             if (cat == null) return;
-            var due = data.DueSoon(DateTime.Now);
-            if (due.Count == 0 && deadline == null) return;
+            var now = DateTime.Now;
+            var due = data.DueSoon(now);
+            var tasks = data.OrderedTodos().ToList();
             deadline = due.FirstOrDefault();
-            string hint = String.Join("\n", due.Select(a => Planner.Time(a.End) + " 截止 · " + a.Title));
-            kitten.ToolTip = deadline == null ? CatHint : hint + "\n" + CatHint;
-            bowl.Background = Paint(deadline == null ? "#FAFFFFFF" : "#FFFFE4B3");
-            if (deadline == null)
-            {
-                reminded.Clear();
-                return;
-            }
+            var hints = due.Select(a => Planner.Time(a.End) + " 截止 · " + a.Title).ToList();
+            var upcoming = tasks.Where(t => t.Deadline() > now).Take(3).ToList();
+            hints.AddRange(upcoming.Select(t => TodoStamp(t) + " · " + t.Title));
+            int overdue = tasks.Count(t => t.Deadline() <= now);
+            if (overdue > 0) hints.Add(overdue + " 项待办已逾期");
+            hints.Add(CatHint);
+            kitten.ToolTip = String.Join("\n", hints);
+            urgentTodo = tasks.Any(t => t.Alert(now) != 0 && t.Deadline() <= now.AddMinutes(10));
+            bowl.Background = Paint(deadline == null && !urgentTodo ? "#FAFFFFFF" : "#FFFFE4B3");
+            if (deadline == null) reminded.Clear();
             if (eating || kitten.IsMouseCaptured) return;
-            bool knock = false;
+            var alerts = new List<Todo>();
+            foreach (var task in tasks)
+            {
+                int stage = task.Alert(now);
+                if (stage == 0 || task.LastReminder == stage) continue;
+                task.LastReminder = stage;
+                alerts.Add(task);
+            }
+            bool knock = alerts.Count > 0;
+            if (knock)
+            {
+                var first = alerts[0];
+                string message = first.Title + " · " + TodoStamp(first) + " 截止";
+                if (alerts.Count > 1) message += "，另有 " + (alerts.Count - 1) + " 项待办即将到期";
+                if (IsVisible) Notify(message);
+                else if (tray != null && alerts.Any(t => t.LastReminder == 1440))
+                    tray.ShowBalloonTip(5000, "待办即将到期", message, System.Windows.Forms.ToolTipIcon.Info);
+                Save();
+            }
             foreach (var item in due) knock |= reminded.Add(item.Id + "/" + item.Date + "/" + item.End);
             if (knock) Perform(Activity.Knock);
         }
@@ -201,7 +224,7 @@ namespace DayDayCat
             line.Children.Add(Symbol("M2 9 H18 L15 16 H5 Z M5 9 Q5 5 8 6 Q10 2 13 6 Q16 5 16 9", 16, Blue));
             line.Children.Add(Label("× " + data.Food, 12, Ink, true, 4));
             bowl.Content = line;
-            bowl.ToolTip = data.Food == 0 ? "勾选今天完成的日程，可获得一份猫粮" : "投喂一份猫粮 · 现有 " + data.Food + " 份";
+            bowl.ToolTip = data.Food == 0 ? "完成待办或今天的日程，可获得一份猫粮" : "投喂一份猫粮 · 现有 " + data.Food + " 份";
             bowl.IsEnabled = !eating;
         }
 
@@ -211,10 +234,19 @@ namespace DayDayCat
             bool done = data.Completed.Contains(item.Id);
             bool saved = Save();
             DrawCalendar(null, true);
+            if (item.TodoId != null) DrawTodos();
             UpdateBowl();
             if (reward && kitten != null) Perform(Activity.Pet);
             CheckDeadlines();
             if (!saved) return;
+            var parent = data.LinkedTodo(item);
+            if (done && parent != null && !parent.Done && data.Sessions(parent).All(a => data.Completed.Contains(a.Id))
+                && MessageBox.Show(this, "所有关联时段均已完成。是否同时完成待办“" + parent.Title + "”？",
+                    "DayDayCat", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+            {
+                CompleteTodo(parent);
+                return;
+            }
             if (reward) Notify("猫粮 +1  ·  现有 " + data.Food + " 份，点击食碗投喂");
             else if (!done) Notify("已撤销完成");
             else if (data.Rewarded.Contains(item.Id)) Notify("已完成 · 这项日程已领过猫粮");
@@ -227,7 +259,7 @@ namespace DayDayCat
             if (data.Food < 1)
             {
                 if (!IsVisible) { PositionAgenda(); Restore(); }
-                Notify("勾选今天完成的日程，每项可得一份猫粮。");
+                Notify("完成待办或今天的日程，每项可得一份猫粮。");
                 return;
             }
             data.Food--;

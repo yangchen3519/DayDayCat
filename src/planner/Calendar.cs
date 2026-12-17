@@ -121,11 +121,7 @@ namespace DayDayCat
             }
             Add(nav, new Border { Background = Paint("#F0F4F9"), CornerRadius = new CornerRadius(10),
                 Child = tabs, Padding = new Thickness(3), Height = 31 }, 4);
-            var create = Tool(Plus, "新建日程", () => {
-                int nextSlot = ((int)DateTime.Now.TimeOfDay.TotalMinutes / StepMinutes + 1) * StepMinutes;
-                int start = selected == today ? Math.Min(Midnight - StepMinutes, nextSlot) : 540;
-                NewEntry(selected, start, start + StepMinutes);
-            }, White, 21);
+            var create = Tool(Plus, "新建待办或日程", () => NewTodo(selected), White, 21);
             create.Width = create.Height = 29;
             create.Background = Paint(Blue);
             Add(nav, create, 6);
@@ -281,7 +277,7 @@ namespace DayDayCat
                 var day = monday.AddDays(index);
                 var entries = week[index];
                 if (entries.Count > 0) earliest = Math.Min(earliest, entries[0].Start);
-                var column = new Canvas { Width = width, Height = grid.Height, Background = Brushes.Transparent,
+                var column = new Canvas { Width = width, Height = grid.Height, Tag = day, Background = Brushes.Transparent,
                     Cursor = Cursors.Cross, ClipToBounds = true };
                 At(grid, column, Gutter + width * i, 0);
                 if (columns > 1) At(column, new Border { Height = grid.Height, Width = 1, Background = Paint(Rule) }, 0, 0);
@@ -405,7 +401,8 @@ namespace DayDayCat
             int index = TagIndex(item.Tag);
             string color = TagColors[index];
             string times = Planner.Time(item.Start) + " – " + Planner.Time(item.End);
-            string title = item.Title;
+            var parent = data.LinkedTodo(item);
+            string title = (parent == null ? "" : "↗ ") + item.Title;
             if (item.IsTraining && generating.Contains(item.Id)) title = "正在生成面试题…";
             var body = new Grid { ClipToBounds = true };
             bool done = width >= 80 && data.Completed.Contains(item.Id);
@@ -455,14 +452,18 @@ namespace DayDayCat
                 actions.HorizontalAlignment = HorizontalAlignment.Right;
                 actions.Margin = new Thickness(0, 0, 5, 0);
                 if (width >= 216) actions.Children.Add(AddAtSameTime(item, color));
+                if (parent != null && width >= 180)
+                    actions.Children.Add(Tool(LinkIcon, "查看关联待办 · " + parent.Title, () => TodoDetails(parent), color, 16));
                 if (item.IsTraining && width > 240)
                     actions.Children.Add(Tool(Edit, "编辑面试日程", () => Editor(item), color, 16));
                 string circle = "M10 2 A8 8 0 1 1 9.99 2 Z";
-                actions.Children.Add(Tool(done ? circle + " M6 10 L9 13 L14 7" : circle, done ? "撤销完成" : "标记完成，日程当天可得一份猫粮",
+                actions.Children.Add(Tool(done ? circle + " M6 10 L9 13 L14 7" : circle, done ? "撤销完成" :
+                    parent != null ? "完成时段，奖励一份猫粮" : "标记完成，日程当天可得一份猫粮",
                     () => ToggleDone(item), color, 19));
                 body.Margin = new Thickness(0, 0, actions.Children.Count * 27 + 4, 0);
                 frame.Children.Add(actions);
             }
+            if (height > 20) AddResizeHandle(frame, item);
             return frame;
         }
 

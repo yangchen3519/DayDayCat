@@ -207,13 +207,15 @@ namespace DayDayCat
             frame.Children.Add(shell);
             Content = frame;
             shell.Children.Add(home);
-            Rows(home, 110, 45, -1, 0);
+            Rows(home, 110, 45, 0, -1, 0);
             Rows(calendar, 0, -1);
             Add(home, Header(), 0, 0);
             navigation = BuildNavigation();
             Add(home, navigation, 0, 1);
-            Add(home, calendar, 0, 2);
-            Add(home, bulletin, 0, 3);
+            Add(home, todoStrip, 0, 2);
+            Add(home, calendar, 0, 3);
+            Add(home, bulletin, 0, 4);
+            DrawTodos();
             toast.Background = Paint("#F21A3855");
             toast.Margin = new Thickness(14, 0, 14, 14);
             toast.VerticalAlignment = VerticalAlignment.Bottom;
@@ -298,7 +300,7 @@ namespace DayDayCat
         {
             collapsed = !collapsed;
             Height = collapsed ? 160 : fullHeight;
-            navigation.Visibility = calendar.Visibility = bulletin.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            navigation.Visibility = todoStrip.Visibility = calendar.Visibility = bulletin.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
             if (!collapsed && nowMark != null) UpdateLine();
         }
 
@@ -313,6 +315,7 @@ namespace DayDayCat
                 Daily();
             }
             else if (nowMark != null && IsVisible && !collapsed && panel == null) UpdateLine();
+            UpdateTodoTimes();
             CheckDeadlines();
         }
 

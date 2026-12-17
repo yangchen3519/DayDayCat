@@ -23,7 +23,7 @@ namespace DayDayCat
         bool newsCollapsed;
         ScrollViewer reader;
 
-        StackPanel OpenPage(string title, string name)
+        StackPanel OpenPage(string title, string name, Action back = null)
         {
             ClosePage();
             page = name;
@@ -32,13 +32,13 @@ namespace DayDayCat
             var bar = Row(30, -1, 30);
             bar.Background = Brushes.Transparent;
             bar.MouseLeftButtonDown += Drag;
-            Add(bar, Tool(Back, "返回日程", ClosePage));
+            Add(bar, Tool(Back, back == null ? "返回日程" : "返回上一页", back ?? ClosePage));
             Add(bar, Label(title, 17, Ink, true, 7), 1);
             Add(bar, Tool(CloseMark, "关闭", ClosePage), 2);
             Add(grid, bar);
             var content = new StackPanel { Margin = new Thickness(4, 8, 9, 4) };
             reader = Scroller(content);
-            if (name == "edit" || name == "overlaps") UsePreciseWheel(reader, 24);
+            if (name == "edit" || name == "overlaps" || name == "todos" || name == "details") UsePreciseWheel(reader, 24);
             Add(grid, reader, 0, 1);
             panel = new Border { Child = grid, Background = Brushes.White, CornerRadius = new CornerRadius(20) };
             shell.Children.Add(panel);
@@ -149,16 +149,26 @@ namespace DayDayCat
             return picker;
         }
 
-        void Editor(Appointment item, bool isNew = false)
+        void Editor(Appointment item, bool isNew = false, Todo todo = null, Action back = null)
         {
-            var main = OpenPage(isNew ? "新建日程" : "编辑日程", "edit");
+            bool asTodo = todo != null;
+            var main = OpenPage(isNew ? "新建事项" : asTodo ? "编辑待办" : "编辑日程", "edit", back);
+            var modes = new UniformGrid { Rows = 1 };
+            if (isNew) main.Children.Add(modes);
             Section(main, "标题");
             var title = Field(item.Title, 120);
             main.Children.Add(title);
-            Section(main, "日期");
+            var dateLabel = Label("日期", 13, Ink, true);
+            dateLabel.Margin = new Thickness(0, 14, 0, 7);
+            main.Children.Add(dateLabel);
             var day = new DatePicker { SelectedDate = Planner.Day(item.Date), FirstDayOfWeek = DayOfWeek.Monday,
-                Height = 35, Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
+                DisplayDateEnd = DateTime.MaxValue.Date.AddDays(-1), Height = 35, Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
             main.Children.Add(day);
+            var options = new StackPanel();
+            main.Children.Add(options);
+            var clock = Field(todo != null && todo.Minute.HasValue ? Planner.Time(todo.Minute.Value) : "", 5);
+            var reminder = new ComboBox { Style = (Style)Resources["TimePicker"] };
+            if (isNew || asTodo) TodoOptions(options, day, clock, reminder, todo);
             var time = Row(-1, 12, -1);
             var start = TimePicker(item.Start, false);
             var end = TimePicker(item.End, true);
@@ -186,6 +196,9 @@ namespace DayDayCat
             Add(time, first);
             Add(time, last, 2);
             main.Children.Add(time);
+            var links = new StackPanel();
+            main.Children.Add(links);
+            var link = !isNew && asTodo ? null : LinkPicker(item, links);
             Section(main, "标签");
             var tagButtons = new UniformGrid { Rows = 1 };
             string tag = item.Tag;
@@ -207,26 +220,74 @@ namespace DayDayCat
             paint();
             main.Children.Add(tagButtons);
             Section(main, "备注");
-            var notes = Field(item.Notes, 2500, 4);
+            var notes = Field(item.Notes, 2500, isNew || asTodo ? 3 : 4);
             main.Children.Add(notes);
+            Action exit = back ?? ClosePage;
             var save = TextButton("保存日程", () => {
-                int from = (int)start.SelectedValue;
-                int to = (int)end.SelectedValue;
                 if (String.IsNullOrWhiteSpace(title.Text) || !day.SelectedDate.HasValue)
                 { Notify("请填写标题和日期。"); return; }
-                if (to <= from) { Notify("结束时间要晚于开始时间。"); return; }
                 DateTime date = day.SelectedDate.Value;
+                if (asTodo)
+                {
+                    if (SaveTodo(todo, date, title.Text.Trim(), tag, notes.Text.Trim(), clock.Text.Trim(),
+                        (int)reminder.SelectedValue)) exit();
+                    return;
+                }
+                int from = (int)start.SelectedValue;
+                int to = (int)end.SelectedValue;
+                if (to <= from) { Notify("结束时间要晚于开始时间。"); return; }
+                string parentId = link.SelectedValue as string;
                 var change = new Appointment { Id = item.Id, Title = title.Text.Trim(), Date = Planner.Key(date), Tag = tag,
+                    TodoId = String.IsNullOrEmpty(parentId) ? null : parentId,
                     Notes = notes.Text.Trim(), Start = from, End = to };
                 data.Edits[item.Id] = change;
-                Save();
+                bool saved = Save();
                 ClosePage();
                 selected = date;
                 if (view != 1) view = 0;
                 DrawCalendar(from);
+                DrawTodos();
                 CheckDeadlines();
+                if (saved) WarnDeadline(change);
             }, White, Blue);
-            if (isNew) Actions(main, TextButton("取消", ClosePage), save);
+            Action<bool> choose = value => {
+                asTodo = value;
+                time.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+                links.Visibility = time.Visibility;
+                options.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                dateLabel.Text = value ? "截止日期" : "日期";
+                ((TextBlock)save.Content).Text = value ? "保存待办" : "保存日程";
+                for (int i = 0; i < modes.Children.Count; i++)
+                {
+                    var mode = (Button)modes.Children[i];
+                    bool active = (i == 0) == value;
+                    mode.Background = Paint(active ? Blue : Quiet);
+                    ((TextBlock)mode.Content).Foreground = Paint(active ? White : Muted);
+                }
+            };
+            if (isNew)
+            {
+                modes.Children.Add(TextButton("待办", () => choose(true)));
+                modes.Children.Add(TextButton("日程", () => choose(false)));
+                Actions(main, TextButton("取消", exit), save);
+            }
+            else if (asTodo)
+            {
+                Actions(main, TextButton("删除", () => {
+                    int count = data.Sessions(todo).Count;
+                    if (MessageBox.Show(this, "删除这项待办？", "DayDayCat", MessageBoxButton.YesNo,
+                        MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    var choice = count == 0 ? MessageBoxResult.No : MessageBox.Show(this,
+                        "同时删除 " + count + " 个关联日程（包括已完成的记录）？\n选“否”会保留日程并解除关联。", "DayDayCat",
+                        MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.No);
+                    if (choice == MessageBoxResult.Cancel) return;
+                    data.DeleteTodo(todo, choice == MessageBoxResult.Yes);
+                    CommitTodos();
+                    DrawCalendar(null, true);
+                    ClosePage();
+                }, "#B6404F", "#FFF1F3"), TextButton(todo.Done ? "撤销完成" : "标记完成",
+                    () => { CompleteTodo(todo); exit(); }), save);
+            }
             else
             {
                 Actions(main, TextButton("删除", () => {
@@ -235,10 +296,12 @@ namespace DayDayCat
                     Save();
                     ClosePage();
                     DrawCalendar();
+                    DrawTodos();
                     CheckDeadlines();
                 }, "#B6404F", "#FFF1F3"), TextButton(data.Completed.Contains(item.Id) ? "撤销完成" : "标记完成",
                     () => { ClosePage(); ToggleDone(item); }), save);
             }
+            choose(asTodo);
             if (isNew) { title.Focus(); Keyboard.Focus(title); }
         }
 

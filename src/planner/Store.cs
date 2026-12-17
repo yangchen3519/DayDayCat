@@ -13,10 +13,35 @@ namespace DayDayCat
 {
     public class Appointment
     {
-        public string Id, Date, Title, Tag, Notes;
+        public string Id, Date, Title, Tag, Notes, TodoId;
         public int Start, End;
         [ScriptIgnore]
         public bool IsTraining { get { return Id.StartsWith("training-", StringComparison.Ordinal); } }
+    }
+
+    public class Todo
+    {
+        public string Id, Date, Title, Tag, Notes;
+        public int? Minute;
+        public bool Done;
+        // -1 uses all three stages, 0 is silent, positive values select one lead time.
+        public int Reminder = -1;
+        public int LastReminder;
+
+        public DateTime Deadline()
+        {
+            var day = Planner.Day(Date);
+            return Minute.HasValue ? day.AddMinutes(Minute.Value) : day.AddDays(1);
+        }
+
+        public int Alert(DateTime now)
+        {
+            if (Done || Reminder == 0) return 0;
+            double left = (Deadline() - now).TotalMinutes;
+            if (left <= 0) return 0;
+            if (Reminder > 0) return left <= Reminder ? Reminder : 0;
+            return left <= 10 ? 10 : left <= 60 ? 60 : left <= 1440 ? 1440 : 0;
+        }
     }
 
     public class Article
@@ -78,6 +103,47 @@ namespace DayDayCat
         public bool DigestMatches { get { return CurrentDigest.Request == BriefRequest && CurrentDigest.Generator == Generator; } }
         public bool Auto = true;
         public Dictionary<string, Appointment> Edits = new Dictionary<string, Appointment>();
+        public List<Todo> Todos = new List<Todo>();
+
+        public IEnumerable<Todo> OrderedTodos(bool done = false)
+        {
+            return Todos.Where(t => t.Done == done).OrderBy(t => t.Deadline());
+        }
+
+        public bool ToggleTodo(Todo task)
+        {
+            task.Done = !task.Done;
+            return task.Done && GrantFood(task.Id);
+        }
+
+        public Todo LinkedTodo(Appointment item)
+        {
+            return item.TodoId == null ? null : Todos.FirstOrDefault(t => t.Id == item.TodoId);
+        }
+
+        public List<Appointment> Sessions(Todo task)
+        {
+            return Edits.Values.Where(a => a != null && a.TodoId != null && a.TodoId == task.Id)
+                .OrderBy(a => a.Date, StringComparer.Ordinal).ThenBy(a => a.Start).ToList();
+        }
+
+        public List<Appointment> FutureSessions(Todo task, DateTime now)
+        {
+            return Sessions(task).Where(a => !Completed.Contains(a.Id) && Day(a.Date).AddMinutes(a.Start) > now).ToList();
+        }
+
+        public void DeleteTodo(Todo task, bool removeSessions)
+        {
+            foreach (var item in Sessions(task))
+                if (removeSessions) Delete(item);
+                else item.TodoId = null;
+            Todos.Remove(task);
+        }
+
+        public static bool PastDeadline(Appointment item, Todo task)
+        {
+            return task != null && Day(item.Date).AddMinutes(item.End) > task.Deadline();
+        }
         public Dictionary<string, Exercise> Exercises = new Dictionary<string, Exercise>();
         public Dictionary<string, Digest> Digests = new Dictionary<string, Digest>();
 
@@ -228,7 +294,7 @@ namespace DayDayCat
         {
             if (Completed.Remove(item.Id)) return false;
             Completed.Add(item.Id);
-            return item.Date == Key(now) && GrantFood(item.Id);
+            return (item.Date == Key(now) || LinkedTodo(item) != null) && GrantFood(item.Id);
         }
 
         bool GrantFood(string id)
@@ -341,6 +407,7 @@ namespace DayDayCat
                 else data = Json().Deserialize<Planner>(text);
             }
             if (data == null) throw new InvalidDataException("日程文件为空。");
+            if (data.Todos == null) data.Todos = new List<Todo>();
             if (data.Edits == null || data.Exercises == null || data.Digests == null)
                 throw new InvalidDataException("日程文件不完整，请检查 planner.json。");
             if (!Planner.Levels.Contains(data.Difficulty)) data.Difficulty = Planner.Levels[0];
