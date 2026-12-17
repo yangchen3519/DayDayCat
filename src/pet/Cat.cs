@@ -83,6 +83,11 @@ namespace DayDayCat
             UpdateBowl();
             bool moved = false;
             Point start = new Point();
+            cat.PreviewMouseDown += (sender, e) => {
+                // A left click on the kitten already toggles the agenda on release.
+                if (e.ChangedButton == MouseButton.Left && e.OriginalSource == kitten) return;
+                if (IsVisible) Hide();
+            };
             kitten.MouseLeftButtonDown += (sender, e) => {
                 moved = false;
                 start = e.GetPosition(cat);
@@ -92,6 +97,7 @@ namespace DayDayCat
                 if (!kitten.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) return;
                 var delta = e.GetPosition(cat) - start;
                 if (!moved && delta.Length < 4) return;
+                if (!moved && IsVisible) Hide();
                 moved = true;
                 cat.Left += delta.X;
                 cat.Top += delta.Y;

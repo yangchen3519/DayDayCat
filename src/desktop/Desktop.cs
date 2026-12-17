@@ -48,6 +48,8 @@ namespace DayDayCat
                     var widget = new Widget(LocalStore.OpenDefault(localAppData));
                     // Keep the agenda unshown until the user opens it from the cat or tray.
                     app.MainWindow = widget;
+                    // Switching to the cat or an owned dialog stays inside the application.
+                    app.Deactivated += delegate { if (widget.IsVisible) widget.Hide(); };
                     RegisteredWaitHandle registration = null;
                     app.Startup += delegate {
                         widget.Start();

@@ -244,6 +244,26 @@ namespace DayDayCat
             Require(start != clip.At(clip.Duration * .42), "action differs from rest");
         }
 
+        void CheckScheduleWheel()
+        {
+            var picker = TimePicker(0, false);
+            var viewer = (ScrollViewer)picker.Template.FindName("OptionsScroll", picker);
+            Require(!viewer.CanContentScroll, "time list uses pixel scrolling");
+            viewer = CalendarScroller(new Border { Height = 24 * Hour });
+            var size = new Size(300, 400);
+            viewer.Measure(size);
+            viewer.Arrange(new Rect(size));
+            viewer.UpdateLayout();
+            Action<int> wheel = delta => viewer.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, 0, delta) { RoutedEvent = PreviewMouseWheelEvent });
+            for (int i = 0; i < 12; i++) wheel(-10);
+            viewer.UpdateLayout();
+            Require(Math.Abs(viewer.VerticalOffset - Hour / 2) < 0.01, "small deltas add up to half an hour");
+            wheel(120);
+            viewer.UpdateLayout();
+            Require(viewer.VerticalOffset == 0, "one wheel notch returns to start");
+        }
+
         void CheckWidget(string folder)
         {
             bool launch = false;
@@ -261,6 +281,7 @@ namespace DayDayCat
             }
             CheckMotion();
             BuildAgenda();
+            CheckScheduleWheel();
             Settings();
             var settings = new RenderTargetBitmap(424, 692, 96, 96, PixelFormats.Pbgra32);
             Capture(this, settings);

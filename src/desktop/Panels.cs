@@ -38,6 +38,7 @@ namespace DayDayCat
             Add(grid, bar);
             var content = new StackPanel { Margin = new Thickness(4, 8, 9, 4) };
             reader = Scroller(content);
+            if (name == "edit" || name == "overlaps") UsePreciseWheel(reader, 24);
             Add(grid, reader, 0, 1);
             panel = new Border { Child = grid, Background = Brushes.White, CornerRadius = new CornerRadius(20) };
             shell.Children.Add(panel);
@@ -141,6 +142,10 @@ namespace DayDayCat
             foreach (int time in times.Union(new[] { minute }).OrderBy(t => t))
                 picker.Items.Add(new ComboBoxItem { Content = Planner.Time(time), Tag = time });
             picker.SelectedValue = minute;
+            picker.ApplyTemplate();
+            var options = (ScrollViewer)picker.Template.FindName("OptionsScroll", picker);
+            options.CanContentScroll = false;
+            UsePreciseWheel(options, 29);
             return picker;
         }
 

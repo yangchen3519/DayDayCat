@@ -178,7 +178,7 @@ namespace DayDayCat
                 var date = start.AddDays(i);
                 days.Children.Add(DateCell(date, entries[i], false, date.Month != selected.Month));
             }
-            Add(calendar, Scroller(days), 0, 1);
+            Add(calendar, CalendarScroller(days), 0, 1);
         }
 
         void Year()
@@ -197,13 +197,41 @@ namespace DayDayCat
                 month.Background = Paint(current ? Pale : Quiet);
                 months.Children.Add(month);
             }
-            Add(calendar, Scroller(months), 0, 1);
+            Add(calendar, CalendarScroller(months), 0, 1);
         }
 
         static ScrollViewer Scroller(UIElement content)
         {
             return new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, PanningMode = PanningMode.VerticalOnly };
+        }
+
+        static ScrollViewer CalendarScroller(UIElement content)
+        {
+            var viewer = Scroller(content);
+            UsePreciseWheel(viewer, Hour / 2);
+            return viewer;
+        }
+
+        static void UsePreciseWheel(ScrollViewer viewer, double distance)
+        {
+            // WPF commits scroll offsets during layout. Keep small deltas from the same frame.
+            double? pending = null;
+            viewer.ScrollChanged += (s, e) => {
+                if (e.OriginalSource == viewer) pending = null;
+            };
+            viewer.PreviewMouseWheel += (s, e) => {
+                for (var child = e.OriginalSource as Visual; child != null && child != viewer;
+                     child = VisualTreeHelper.GetParent(child) as Visual)
+                {
+                    var nested = child as ScrollViewer;
+                    if (nested != null && nested.ScrollableHeight > 0) return;
+                }
+                double offset = (pending ?? viewer.VerticalOffset) - distance * e.Delta / Mouse.MouseWheelDeltaForOneLine;
+                pending = Math.Max(0, Math.Min(viewer.ScrollableHeight, offset));
+                viewer.ScrollToVerticalOffset(pending.Value);
+                e.Handled = true;
+            };
         }
 
         // Both timelines share the same immutable ruler and half-hour grid.
@@ -242,7 +270,7 @@ namespace DayDayCat
             double width = Math.Floor(available / columns);
             const double height = 24 * Hour + 17;
             var grid = new Canvas { Height = height, Background = TimeScale(available, height), ClipToBounds = true };
-            timeline = Scroller(grid);
+            timeline = CalendarScroller(grid);
             timeline.Margin = new Thickness(16, 7, 10, 8);
             timeline.VerticalScrollBarVisibility = ScrollBarVisibility.Visible;
             Add(calendar, timeline, 0, 1);
