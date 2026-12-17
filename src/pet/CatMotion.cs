@@ -53,7 +53,7 @@ namespace DayDayCat
         void ShowBreed(string breed)
         {
             if (cat == null) return;
-            if (Array.IndexOf(Breeds, breed) < 0) breed = Breeds[0];
+            if (Array.IndexOf(Breeds, breed) < 0 || !CatPacks.TryLoad(breed)) breed = Breeds[0];
             if (breed == activeBreed) return;
             activeBreed = breed;
             cat.Title = "DayDayCat · " + BreedName(breed);

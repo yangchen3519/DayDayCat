@@ -370,6 +370,7 @@ namespace DayDayCat
             var choices = new UniformGrid { Columns = 3, Margin = new Thickness(-3, 6, -3, 3) };
             main.Children.Add(choices);
             string breed = activeBreed;
+            bool breedChosen = false;
             Action select = () => {
                 foreach (Button button in choices.Children)
                 {
@@ -391,7 +392,22 @@ namespace DayDayCat
                 var card = new Border { Child = content, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(1, 4, 1, 4) };
                 content.HorizontalAlignment = HorizontalAlignment.Center;
-                var choice = Clickable(card, () => { breed = id; select(); });
+                var choice = Clickable(card, () => {
+                    if (!CatPacks.TryLoad(id))
+                    {
+                        Notify("无法读取 " + id + ".catpack，请检查资源包是否完整且与版本匹配。");
+                        return;
+                    }
+                    breedChosen = true;
+                    breed = id;
+                    select();
+                });
+                if (!CatPacks.Available(id))
+                {
+                    choice.IsEnabled = false;
+                    choice.ToolTip = "将 " + id + ".catpack 放在程序旁，重新打开设置即可使用。";
+                    ToolTipService.SetShowOnDisabled(choice, true);
+                }
                 choice.Tag = id;
                 choice.Margin = new Thickness(3);
                 choice.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -556,7 +572,7 @@ namespace DayDayCat
                 data.Difficulty = (string)level.SelectedItem;
                 data.Model = model.Text.Trim();
                 data.Auto = auto.IsChecked == true;
-                data.CatBreed = breed;
+                if (breedChosen) data.CatBreed = breed;
                 data.SetDailyTraining(training.IsChecked == true, today);
                 if (update) failures.Clear();
                 data.Industry = field;

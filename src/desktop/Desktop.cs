@@ -128,6 +128,9 @@ namespace DayDayCat
             Background = Brushes.Transparent;
             Topmost = data.Pinned;
             ShowInTaskbar = false;
+            IsVisibleChanged += delegate {
+                if (!IsVisible && cat != null && cat.IsVisible) KeepCatVisible();
+            };
             FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
             FontSize = 13;
             Foreground = Paint(Ink);
@@ -369,9 +372,8 @@ namespace DayDayCat
             brand.Children.Add(Symbol("M2 15 L8 5 L14 15 M12.3 11.6 L15 8 L19 15", 18, "#205989", 2.1));
             brand.Children.Add(Label("DayDayCat", 12.5, "#22537B", true, 5));
             Add(heading, brand);
-            pinButton = Tool(Pin, "切换置顶", () => {
+            pinButton = Tool(Pin, "切换日程置顶", () => {
                 Topmost = data.Pinned = !Topmost;
-                if (cat != null) cat.Topmost = Topmost;
                 PinStyle();
                 Save();
             });
@@ -407,7 +409,7 @@ namespace DayDayCat
         void PinStyle()
         {
             pinButton.Background = data.Pinned ? Paint("#B3FFFFFF") : Brushes.Transparent;
-            pinButton.ToolTip = data.Pinned ? "取消置顶" : "置顶";
+            pinButton.ToolTip = data.Pinned ? "取消日程置顶（小猫始终置顶）" : "日程置顶（小猫始终置顶）";
         }
 
         static readonly Dictionary<string, Brush> colors = new Dictionary<string, Brush>();

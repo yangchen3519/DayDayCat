@@ -40,7 +40,7 @@ namespace DayDayCat
                 Width = 142, Height = 152,
                 Left = data.CatLeft ?? desktop.Right - 151, Top = data.CatTop ?? desktop.Bottom - 164,
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
-                ShowInTaskbar = false, ShowActivated = false, Topmost = data.Pinned, ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false, ShowActivated = false, Topmost = true, ResizeMode = ResizeMode.NoResize,
                 Resources = Resources, Content = container
             };
             if (cat.Left < SystemParameters.VirtualScreenLeft - 60 || cat.Top < SystemParameters.VirtualScreenTop - 36 ||
@@ -57,6 +57,8 @@ namespace DayDayCat
             cat.Left -= CatInsetX;
             cat.Top -= CatInsetY;
             if (!data.CatLeft.HasValue) cat.Left = desktop.Right - cat.Width - 10;
+            cat.Loaded += delegate { KeepCatVisible(); };
+            SystemParameters.StaticPropertyChanged += WorkAreaChanged;
             kitten = new Image {
                 Width = 142, Height = 126, Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
@@ -108,6 +110,7 @@ namespace DayDayCat
                 kitten.ReleaseMouseCapture();
                 if (moved)
                 {
+                    KeepCatVisible();
                     data.CatLeft = cat.Left + CatInsetX;
                     data.CatTop = cat.Top + CatInsetY;
                     Save();
@@ -130,6 +133,7 @@ namespace DayDayCat
             };
             idleTimer.Start();
             cat.Closed += delegate {
+                SystemParameters.StaticPropertyChanged -= WorkAreaChanged;
                 idleTimer.Stop();
                 StopMotion();
                 cat = null;
@@ -155,17 +159,37 @@ namespace DayDayCat
             }
         }
 
+        void WorkAreaChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == "WorkArea" || e.PropertyName == "VirtualScreenWidth" ||
+                e.PropertyName == "VirtualScreenHeight")
+                Dispatcher.BeginInvoke(new Action(KeepCatVisible));
+        }
+
+        Rect CatWorkArea()
+        {
+            var source = PresentationSource.FromVisual(cat);
+            if (source == null || source.CompositionTarget == null) return SystemParameters.WorkArea;
+            // Choose the monitor under the visible cat, not its transparent animation margins.
+            var center = cat.PointToScreen(new Point(cat.Width / 2, CatInsetY + 76));
+            var pixels = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)center.X, (int)center.Y)).WorkingArea;
+            var scale = source.CompositionTarget.TransformFromDevice;
+            return new Rect(scale.Transform(new Point(pixels.Left, pixels.Top)), scale.Transform(new Point(pixels.Right, pixels.Bottom)));
+        }
+
+        void KeepCatVisible()
+        {
+            if (cat == null || kitten.IsMouseCaptured) return;
+            var area = CatWorkArea();
+            const double gap = 6;
+            cat.Left = Math.Max(area.Left + gap - CatInsetX,
+                Math.Min(cat.Left, area.Right - gap - cat.Width + CatInsetX));
+            cat.Top = Math.Max(area.Top + gap - CatInsetY, Math.Min(cat.Top, area.Bottom - gap - cat.Height));
+        }
+
         void PositionAgenda()
         {
-            // Convert the work area of the cat's monitor from device pixels to WPF units.
-            var area = SystemParameters.WorkArea;
-            var source = PresentationSource.FromVisual(cat);
-            if (source != null)
-            {
-                var pixels = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(cat).Handle).WorkingArea;
-                var scale = source.CompositionTarget.TransformFromDevice;
-                area = new Rect(scale.Transform(new Point(pixels.Left, pixels.Top)), scale.Transform(new Point(pixels.Right, pixels.Bottom)));
-            }
+            var area = CatWorkArea();
             double left = cat.Left + CatInsetX - Width + 8;
             if (left < area.Left) left = cat.Left + cat.Width - CatInsetX - 8;
             Left = Math.Max(area.Left, Math.Min(left, area.Right - Width));

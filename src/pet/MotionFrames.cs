@@ -58,7 +58,7 @@ namespace DayDayCat
         {
             resource = name + ".motion";
             seated = rest ?? Rest(name.Split('.')[0]);
-            using (var reader = new BinaryReader(Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)))
+            using (var reader = new BinaryReader(CatPacks.Open(resource)))
             {
                 var stream = reader.BaseStream;
                 if (reader.ReadInt32() != 0x31435444) throw new InvalidDataException(name);
@@ -104,7 +104,7 @@ namespace DayDayCat
                 recordBuffer = new byte[(size+4095) & ~4095];
             var data = recordBuffer;
             // A private cursor keeps prefetch and foreground seeks independent.
-            using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+            using (var input = CatPacks.Open(resource))
             {
                 input.Position = offsets[id];
                 for (int p = 0; p < size; )

@@ -394,6 +394,16 @@ namespace DayDayCat
             }
             CheckMotion();
             BuildAgenda();
+            Require(cat.Topmost && !Topmost, "cat floats independently of the agenda");
+            Press(pinButton);
+            Press(pinButton);
+            Require(cat.Topmost && !Topmost && !data.Pinned, "unpinning the agenda leaves the cat on top");
+            var area = CatWorkArea();
+            cat.Top = area.Bottom - 25;
+            cat.Left = area.Right - 25;
+            KeepCatVisible();
+            Require(cat.Top + cat.Height < area.Bottom && cat.Left + cat.Width - CatInsetX < area.Right,
+                "bowl and cat stay inside work area");
             CheckScheduleWheel();
             Settings();
             var settings = new RenderTargetBitmap(424, 692, 96, 96, PixelFormats.Pbgra32);
