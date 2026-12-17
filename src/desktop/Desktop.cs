@@ -18,8 +18,8 @@ using Shape = System.Windows.Shapes;
 
 [assembly: AssemblyTitle("DayDayCat")]
 [assembly: AssemblyProduct("DayDayCat")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyInformationalVersion("1.2.1")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
 
 namespace DayDayCat
 {
