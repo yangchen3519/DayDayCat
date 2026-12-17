@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,6 +19,7 @@ namespace DayDayCat
         Image kitten;
         Button bowl;
         readonly DispatcherTimer idleTimer = new DispatcherTimer();
+        readonly DispatcherTimer taskbarTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         readonly Random motion = new Random();
         readonly Stopwatch elapsed = new Stopwatch();
         readonly HashSet<string> reminded = new HashSet<string>();
@@ -45,7 +48,7 @@ namespace DayDayCat
             };
             if (cat.Left < SystemParameters.VirtualScreenLeft - 60 || cat.Top < SystemParameters.VirtualScreenTop - 36 ||
                 cat.Left > SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 60 ||
-                cat.Top > SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 60)
+                cat.Top >= SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight)
             {
                 cat.Left = desktop.Right - 151;
                 cat.Top = desktop.Bottom - 164;
@@ -58,6 +61,7 @@ namespace DayDayCat
             cat.Top -= CatInsetY;
             if (!data.CatLeft.HasValue) cat.Left = desktop.Right - cat.Width - 10;
             cat.Loaded += delegate { KeepCatVisible(); };
+            taskbarTimer.Tick += CheckTaskbar;
             SystemParameters.StaticPropertyChanged += WorkAreaChanged;
             kitten = new Image {
                 Width = 142, Height = 126, Cursor = Cursors.Hand,
@@ -133,6 +137,8 @@ namespace DayDayCat
             };
             idleTimer.Start();
             cat.Closed += delegate {
+                taskbarTimer.Stop();
+                taskbarTimer.Tick -= CheckTaskbar;
                 SystemParameters.StaticPropertyChanged -= WorkAreaChanged;
                 idleTimer.Stop();
                 StopMotion();
@@ -166,30 +172,96 @@ namespace DayDayCat
                 Dispatcher.BeginInvoke(new Action(KeepCatVisible));
         }
 
-        Rect CatWorkArea()
+        Rect CatMonitor(bool includeTaskbar)
         {
             var source = PresentationSource.FromVisual(cat);
-            if (source == null || source.CompositionTarget == null) return SystemParameters.WorkArea;
+            if (source == null || source.CompositionTarget == null)
+                return includeTaskbar ? new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)
+                    : SystemParameters.WorkArea;
             // Choose the monitor under the visible cat, not its transparent animation margins.
-            var center = cat.PointToScreen(new Point(cat.Width / 2, CatInsetY + 76));
-            var pixels = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)center.X, (int)center.Y)).WorkingArea;
+            var center = cat.PointToScreen(new Point(cat.Width / 2, CatInsetY + 1));
+            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)center.X, (int)center.Y));
+            var pixels = includeTaskbar ? screen.Bounds : screen.WorkingArea;
             var scale = source.CompositionTarget.TransformFromDevice;
             return new Rect(scale.Transform(new Point(pixels.Left, pixels.Top)), scale.Transform(new Point(pixels.Right, pixels.Bottom)));
         }
 
-        void KeepCatVisible()
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetWindow(IntPtr window, uint command);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr window, out WindowRect bounds);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WindowRect { public int Left, Top, Right, Bottom; }
+
+        static void RaiseCat(IntPtr handle)
+        {
+            const uint noSize = 1, noMove = 2, noActivate = 16;
+            SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, noSize | noMove | noActivate);
+        }
+
+        // Explorer can raise its own topmost window long after the agenda has closed.
+        // Check only while parked across the work area boundary, without taking focus.
+        void CheckTaskbar(object sender, EventArgs args)
+        {
+            if (cat == null || !cat.IsVisible || kitten.IsMouseCaptured) return;
+            var handle = new System.Windows.Interop.WindowInteropHelper(cat).Handle;
+            var name = new StringBuilder(64);
+            const uint previous = 3;
+            var window = handle;
+            for (int i = 0; i < 128; i++)
+            {
+                window = GetWindow(window, previous);
+                if (window == IntPtr.Zero) break;
+                if (GetClassName(window, name, name.Capacity) == 0) continue;
+                var kind = name.ToString();
+                if (kind != "Shell_TrayWnd" && kind != "Shell_SecondaryTrayWnd") continue;
+                WindowRect bar;
+                if (!GetWindowRect(window, out bar)) continue;
+                var start = cat.PointToScreen(new Point(CatInsetX, CatInsetY));
+                var end = cat.PointToScreen(new Point(cat.Width - CatInsetX, cat.Height));
+                if (start.X < bar.Right && start.Y < bar.Bottom && end.X > bar.Left && end.Y > bar.Top)
+                {
+                    RaiseCat(handle);
+                    break;
+                }
+            }
+        }
+
+        void ResetCatPosition()
+        {
+            var area = SystemParameters.WorkArea;
+            cat.Left = area.Right - cat.Width - 10;
+            cat.Top = area.Bottom - cat.Height - 12;
+            data.CatLeft = data.CatTop = null;
+            KeepCatVisible();
+            Save();
+        }
+
+        internal void KeepCatVisible()
         {
             if (cat == null || kitten.IsMouseCaptured) return;
-            var area = CatWorkArea();
-            const double gap = 6;
-            cat.Left = Math.Max(area.Left + gap - CatInsetX,
-                Math.Min(cat.Left, area.Right - gap - cat.Width + CatInsetX));
-            cat.Top = Math.Max(area.Top + gap - CatInsetY, Math.Min(cat.Top, area.Bottom - gap - cat.Height));
+            var screen = CatMonitor(true);
+            cat.Left = Math.Max(screen.Left - CatInsetX, Math.Min(cat.Left, screen.Right - cat.Width + CatInsetX));
+            cat.Top = Math.Max(screen.Top - CatInsetY, cat.Top);
+            if (cat.IsVisible)
+            {
+                var footprint = new Rect(cat.Left + CatInsetX, cat.Top + CatInsetY, 142, 152);
+                taskbarTimer.IsEnabled = !CatMonitor(false).Contains(footprint);
+                RaiseCat(new System.Windows.Interop.WindowInteropHelper(cat).Handle);
+            }
         }
 
         void PositionAgenda()
         {
-            var area = CatWorkArea();
+            var area = CatMonitor(false);
             double left = cat.Left + CatInsetX - Width + 8;
             if (left < area.Left) left = cat.Left + cat.Width - CatInsetX - 8;
             Left = Math.Max(area.Left, Math.Min(left, area.Right - Width));

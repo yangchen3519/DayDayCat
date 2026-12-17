@@ -49,7 +49,10 @@ namespace DayDayCat
                     // Keep the agenda unshown until the user opens it from the cat or tray.
                     app.MainWindow = widget;
                     // Switching to the cat or an owned dialog stays inside the application.
-                    app.Deactivated += delegate { if (widget.IsVisible) widget.Hide(); };
+                    app.Deactivated += delegate {
+                        if (widget.IsVisible) widget.Hide();
+                        else widget.Dispatcher.BeginInvoke(new Action(widget.KeepCatVisible));
+                    };
                     RegisteredWaitHandle registration = null;
                     app.Startup += delegate {
                         widget.Start();
@@ -129,7 +132,7 @@ namespace DayDayCat
             Topmost = data.Pinned;
             ShowInTaskbar = false;
             IsVisibleChanged += delegate {
-                if (!IsVisible && cat != null && cat.IsVisible) KeepCatVisible();
+                if (!IsVisible && cat != null && cat.IsVisible) Dispatcher.BeginInvoke(new Action(KeepCatVisible));
             };
             FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
             FontSize = 13;
@@ -279,6 +282,7 @@ namespace DayDayCat
             tray.MouseClick += (o, e) => { if (e.Button == Tray.MouseButtons.Left) Restore(); };
             tray.ContextMenu = new Tray.ContextMenu(new[] {
                 new Tray.MenuItem("显示日程", (o, e) => Restore()),
+                new Tray.MenuItem("找回小猫", (o, e) => ResetCatPosition()),
                 new Tray.MenuItem("玩逗猫棒", (o, e) => PlayWand()),
                 new Tray.MenuItem("设置", (o, e) => { Restore(); Settings(); }),
                 new Tray.MenuItem("退出", (o, e) => Close())

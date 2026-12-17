@@ -398,12 +398,18 @@ namespace DayDayCat
             Press(pinButton);
             Press(pinButton);
             Require(cat.Topmost && !Topmost && !data.Pinned, "unpinning the agenda leaves the cat on top");
-            var area = CatWorkArea();
+            var area = CatMonitor(true);
+            double parked = area.Bottom - CatInsetY - 24;
+            cat.Top = parked;
+            KeepCatVisible();
+            Require(cat.Top == parked, "preserve placement over the taskbar with controls below the edge");
             cat.Top = area.Bottom - 25;
             cat.Left = area.Right - 25;
             KeepCatVisible();
-            Require(cat.Top + cat.Height < area.Bottom && cat.Left + cat.Width - CatInsetX < area.Right,
-                "bowl and cat stay inside work area");
+            Require(cat.Top == area.Bottom - 25, "no bottom clamp");
+            ResetCatPosition();
+            Require(cat.Top + cat.Height <= SystemParameters.WorkArea.Bottom && !data.CatTop.HasValue,
+                "tray restores a cat dragged out of reach");
             CheckScheduleWheel();
             Settings();
             var settings = new RenderTargetBitmap(424, 692, 96, 96, PixelFormats.Pbgra32);
