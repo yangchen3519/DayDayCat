@@ -141,10 +141,10 @@ namespace DayDayCat
             // playback and check that the frozen bitmap is safe to display.
             var fromWorker = System.Threading.Tasks.Task.Run(() => new CatFilm("Calico.Ball", null, true)).GetAwaiter().GetResult();
             Require(fromWorker.At(0).Image.IsFrozen && fromWorker.At(40).Image.IsFrozen, "decoded frames cross threads");
-            CheckLoop(fromWorker);
-            var early = fromWorker.At(1000.0/60);
-            var later = fromWorker.At(37*1000.0/60);
-            var replay = fromWorker.At(1000.0/60);
+            CheckLoop(fromWorker, null, true);
+            var early = fromWorker.At(83*1000.0/60);
+            var later = fromWorker.At(119*1000.0/60);
+            var replay = fromWorker.At(83*1000.0/60);
             Require(early.Id != later.Id && replay.Id == early.Id, "seek across a reused cache slot");
             int stride = early.Image.PixelWidth*4;
             var expected = new byte[stride*early.Image.PixelHeight];
@@ -162,18 +162,65 @@ namespace DayDayCat
             var summary = column.Children.OfType<Button>().Single();
             Require(summary.Tag == conflicts && summary.Height == 2*Hour-3, "summary includes late-ending events");
             PlayWand();
-            var first = kitten.Source;
+            var first = kitten.Frame;
             Require(AdvanceClock(TimeSpan.FromSeconds(5)) == 0, "no decode time in first frame");
             Require(Math.Abs(AdvanceClock(TimeSpan.FromMilliseconds(5017))-.017) < .0001, "normal render cadence");
             Require(AdvanceClock(TimeSpan.FromMilliseconds(5167)) <= .051, "bound frame loss on a render stall");
             Animate(.48);
-            Require(activity == Activity.Wand && kitten.Source != first, "animated GIF advances");
+            Require(activity == Activity.Wand && kitten.Frame != first, "animation advances");
             PlayBall();
             Require(activity == Activity.Wand && queued == Activity.Ball, "queue until seated");
             Animate(10);
             Require(activity == Activity.Ball && queued == Activity.Rest, "next clip plays");
+            CheckPounce();
             Animate(10);
             Require(activity == Activity.Rest && !elapsed.IsRunning && film == null, "release rendering at rest");
+        }
+
+        void CheckPounce()
+        {
+            var root = (FrameworkElement)cat.Content;
+            var size = new Size(cat.Width, cat.Height);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            Require(VisualTreeHelper.HitTest(kitten,new Point(216,245)) != null, "idle cat hit area");
+            Require(VisualTreeHelper.HitTest(kitten,new Point(10,10)) == null, "stage margins stay click-through");
+
+            // Calico takeoff crosses several crop boundaries. Measure luma
+            // over mid-grey and ignore edges that move in one direction.
+            var target = new RenderTargetBitmap(648,456,144,144,PixelFormats.Pbgra32);
+            var pixels = new byte[648*456*4];
+            var before = new byte[648*456];
+            var current = new byte[before.Length];
+            int spikes = 0, firstHeight = 0, lastHeight = 0;
+            for (int i = 70; i <= 85; i++)
+            {
+                Animate(i/60.0);
+                Require(root.IsMeasureValid && kitten.IsMeasureValid, "no remeasure on crop changes");
+                root.UpdateLayout();
+                target.Clear();
+                target.Render(kitten);
+                target.CopyPixels(pixels,648*4,0);
+                int visible = 0, sumY = 0;
+                for (int j = 0; j < current.Length; j++)
+                {
+                    int p = j*4, alpha = pixels[p+3];
+                    if (alpha >= 128) { visible++; sumY += j/648; }
+                    int next = (54*pixels[p+2]+183*pixels[p+1]+19*pixels[p]+128*(255-alpha)+128)>>8;
+                    if (i >= 72 && (current[j] > Math.Max(before[j],next)+24 ||
+                        current[j] < Math.Min(before[j],next)-24)) spikes++;
+                    before[j] = current[j];
+                    current[j] = (byte)next;
+                }
+                Require(visible > 14000, "takeoff frame " + i + " visible pixels: " + visible);
+                lastHeight = sumY/visible;
+                if (i == 70) firstHeight = lastHeight;
+            }
+            // A locked camera should show upward travel, not require that
+            // the regenerated kitten grow as it reaches for the ball.
+            Require(firstHeight-lastHeight > 20, "cat rises during takeoff");
+            // The original Calico take has about 3600 reversals here.
+            Require(spikes < 200, "stable takeoff, single-frame spikes: " + spikes);
         }
 
         // Follow visible pixels from the handle to the blue plume. Limit
@@ -216,10 +263,71 @@ namespace DayDayCat
             return false;
         }
 
-        static void CheckLoop(CatFilm clip, string wandBreed = null)
+        // A five-frame pulse can persist even if no individual pixel flashes.
+        // Compare spatial contrast on a grey desktop and on the alpha matte
+        // across all five positions of the 48 -> 60 Hz sampling cycle.
+        static void MeasureContrast(BitmapSource image, byte[] pixels, double[] detail, double[] edge, int phase)
+        {
+            int w = image.PixelWidth, h = image.PixelHeight;
+            image.CopyPixels(pixels,w*4,0);
+            long area = 0, contrast = 0, contour = 0;
+            for (int i = 0; i < w*h*4; i += 4)
+            {
+                int alpha = pixels[i+3];
+                area += alpha;
+                int grey = (54*pixels[i+2]+183*pixels[i+1]+19*pixels[i]+128*(255-alpha)+128)>>8;
+                pixels[i] = (byte)grey;
+                if (i < w*4 || i%(w*4) == 0) continue;
+                int dx = grey-pixels[i-4], dy = grey-pixels[i-w*4];
+                int ax = alpha-pixels[i-1], ay = alpha-pixels[i-w*4+3];
+                contrast += dx*dx + dy*dy;
+                contour += ax*ax + ay*ay;
+            }
+            Require(area > 0, "pounce has visible pixels");
+            detail[phase] += Math.Sqrt(255.0*contrast/area);
+            edge[phase] += Math.Sqrt(255.0*contour/area);
+        }
+
+        // Compare fur at the same display scale. The pouncing cat moves
+        // across the entire stage, so mask the yarn by colour instead.
+        static double CoatDetail(CatFrame frame, byte[] pixels, bool pounce, bool relative = false)
+        {
+            BitmapSource image = frame.Image;
+            if (frame.Id == 0) image = new TransformedBitmap(image, new ScaleTransform(.75,.75));
+            int w = image.PixelWidth, h = image.PixelHeight;
+            image.CopyPixels(pixels,4*w,0);
+            long sum = 0, count = 0, broad = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = (y*w+x)*4;
+                    bool yarn = pounce && pixels[i+2]-pixels[i+1] > 60 && pixels[i+2]-pixels[i] > 60;
+                    int luma = (54*pixels[i+2]+183*pixels[i+1]+19*pixels[i]+128)>>8;
+                    pixels[i] = (byte)luma;
+                    if (x < 3 || y < 3 || yarn) continue;
+                    if (!pounce && (x+frame.X*3/2 < 235 || y+frame.Y*3/2 < 185)) continue;
+                    if (pixels[i+3] < 245 || pixels[i-1] < 245 || pixels[i-4*w+3] < 245 ||
+                        pixels[i-9] < 245 || pixels[i-12*w+3] < 245) continue;
+                    int dx = luma-pixels[i-4], dy = luma-pixels[i-4*w];
+                    sum += dx*dx+dy*dy;
+                    int u = luma-pixels[i-12], v = luma-pixels[i-12*w];
+                    broad += u*u+v*v;
+                    count++;
+                }
+            Require(count > 500, "visible coat");
+            return Math.Sqrt(sum/(double)(relative ? Math.Max(1,broad) : count));
+        }
+
+        static void CheckLoop(CatFilm clip, string wandBreed = null, bool pounce = false)
         {
             var start = clip.At(0);
             var previousFrame = start;
+            var pixels = new byte[648*456*4];
+            var coat = new List<double>();
+            double restDetail = CoatDetail(start,pixels,pounce);
+            double restScale = pounce ? CoatDetail(start,pixels,true,true) : restDetail;
+            var detail = new double[5];
+            var edge = new double[5];
             for (int i = 1; i < clip.Count; i++)
             {
                 var scheduled = clip.At(i * 1000.0 / 60);
@@ -237,8 +345,33 @@ namespace DayDayCat
                     foreach (int scale in new[] {100,125,150,200})
                         Require(CordConnected(scheduled, scale),
                             "wand cord " + wandBreed + " frame " + i + " scale " + scale);
+                if (pounce && i >= 20 && i < 320)
+                    MeasureContrast(scheduled.Image, pixels, detail, edge, i%5);
+                if (i > 12 && i < clip.Count-13 && i%3 == 0)
+                    coat.Add(CoatDetail(scheduled,pixels,pounce,pounce)/restScale);
                 previousFrame = scheduled;
             }
+            if (pounce)
+            {
+                Require(detail.Max()-detail.Min() < .03*detail.Average(), "steady pounce detail");
+                Require(edge.Max()-edge.Min() < .03*edge.Average(), "steady pounce outline");
+                // Check the near-stationary poses separately from the jump.
+                // A fixed sharpness limit would treat tabby stripes like
+                // black fur, despite the different idle contrast.
+                foreach (int tick in new[] { 15, 18, 315, 318 })
+                {
+                    var pose = clip.At(tick*1000.0/60);
+                    double seated = CoatDetail(pose,pixels,true)/restDetail;
+                    Require(seated > .90 && seated < 1.10, "pounce seated detail " + tick + " " + seated);
+                }
+            }
+            // The jump exposes different parts of the coat, often a smooth
+            // belly. Compare fine to broad contrast there. The seated poses
+            // above still use the absolute portrait contrast.
+            coat.Sort();
+            double ratio = coat[coat.Count/2];
+            if (pounce) Require(ratio > .70 && ratio < 1.05, "pounce texture scale " + ratio);
+            else Require(ratio > .75 && ratio < 1.20, "motion to portrait detail ratio " + ratio);
             Require(start.Image.PixelWidth == 288 && start.Image.PixelHeight == 256, "2x portrait");
             Require(start == clip.At(clip.Duration - 1), "begin and end on the same seated frame");
             Require(start != clip.At(clip.Duration * .42), "action differs from rest");
@@ -479,14 +612,14 @@ namespace DayDayCat
                     if (film != null)
                     {
                         Require(film.Count >= 24 && Math.Abs(film.Duration - film.Count*1000.0/60) < 1, "60 Hz timeline " + samples[j]);
-                        CheckLoop(film, samples[j] == Activity.Wand ? Breeds[i] : null);
+                        CheckLoop(film, samples[j] == Activity.Wand ? Breeds[i] : null, samples[j] == Activity.Ball);
                         var start = film.At(0);
-                        Require(start == Seated(Breeds[i]) && start.Image == kitten.Source,
+                        Require(start == Seated(Breeds[i]) && start == kitten.Frame,
                             "shared idle pose " + Breeds[i] + " " + samples[j]);
                         if (samples[j] == Activity.Ball || samples[j] == Activity.Knock || samples[j] == Activity.Wand)
                             Require(film.Count >= 180 && Math.Abs(film.Duration-film.Count*1000.0/60)<1, "60 Hz interactive timeline");
                         Animate(film.Duration * .0005);
-                        Require(kitten.Source != start.Image && activity == samples[j], "frame " + samples[j]);
+                        Require(kitten.Frame != start && activity == samples[j], "frame " + samples[j]);
                     }
                     Capture(cat, montage, j * 142, i * 152);
                     Animate(15);

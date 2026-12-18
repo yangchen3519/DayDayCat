@@ -11,7 +11,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
-class PackMotion
+partial class PackMotion
 {
     const int W = 648, H = 456; // stage at 144 dpi
     const PixelFormat Format = PixelFormat.Format32bppPArgb;
@@ -402,18 +402,28 @@ class PackMotion
         // for each of the nine reviewed takes, in Breeds order.
         static readonly int[] Release = {209,143,208,174,208,166,196,172,216};
         static readonly int[] FloorWidth = {181,156,167,168,172,137,167,166,184};
+        // Reviewed 60 Hz plates use their own approach, release and free
+        // floor limits. These indices refer to the take before the idle fade.
+        static readonly int[] Arrival60 = {60,70,55,60,60,65,60,58,57};
+        static readonly int[] Release60 = {255,190,255,195,252,202,231,185,265};
+        static readonly int[] Floor60 = {178,130,170,100,191,153,189,164,171};
+        readonly int fps;
+        readonly bool tabby;
         readonly int approach,release,clear;
-        readonly byte[] first,last;
+        readonly byte[] first,last,withdrawn;
         readonly PointF air,ground;
         readonly double radiusIn,radiusOut;
 
         public Yarn(string[] files,int breed)
         {
-            approach=Breeds[breed]=="Siamese"?60:48;
-            release=Release[breed];
-            clear=FloorWidth[breed];
+            fps=files.Length==329?60:48;
+            tabby=fps==60 && Breeds[breed]=="Tabby";
+            approach=fps==60?Arrival60[breed]:Breeds[breed]=="Siamese"?60:48;
+            release=fps==60?Release60[breed]:Release[breed];
+            clear=fps==60?Floor60[breed]:FloorWidth[breed];
             first=Read(files[approach],"Ball");
             last=Read(files[release],"Ball");
+            if(tabby)withdrawn=Read(files[203],"Ball");
             air=Locate(first,130,250,211,out radiusIn);
             ground=Locate(last,369,452,clear,out radiusOut);
         }
@@ -444,7 +454,7 @@ class PackMotion
             if(arriving)
             {
                 for(int row=0;row<266;row++)Array.Clear(frame,4*row*W,4*211);
-                double time=(index-approach)/48.0;
+                double time=(index-approach)/(double)fps;
                 x=p.X+time*212;
                 y=p.Y+time*58+time*time*68;
                 angle=time*2.6;
@@ -452,7 +462,18 @@ class PackMotion
             else
             {
                 for(int row=330;row<H;row++)Array.Clear(frame,4*row*W,4*clear);
-                double time=(index-release)/48.0;
+                // The model briefly drew the released yarn again under
+                // the withdrawing paw. Only remove that detached patch.
+                if(tabby && index>=197 && index<=225)
+                    for(int j=365;j<H;j++)
+                    {
+                        // Preserve the chest and paw connected from the right.
+                        var outline=index<201?withdrawn:frame;
+                        int end=203;
+                        while(end>clear && outline[4*(j*W+end)+3]>8)end--;
+                        Array.Clear(frame,4*(j*W+clear),4*(end-clear));
+                    }
+                double time=(index-release)/(double)fps;
                 x=p.X-376*time+74*time*time;
                 y=p.Y;
                 angle=(x-p.X)/radius;
@@ -492,18 +513,7 @@ class PackMotion
             if(opacity<10)continue;
             alpha[i]=(byte)opacity;
             for(int c=0;c<3;c++)
-            {
-                int p=k+c, value=data[p]*255/opacity;
-                // A bounded high-frequency boost on opaque fur. Never sharpen
-                // the alpha silhouette or the edge of a partially covered pixel.
-                if(opacity==255 && x>1 && y>1 && x<w-2 && y<h-2 &&
-                    (data[k-5]&data[k+11]&data[k-8*W+3]&data[k+8*W+3])==255)
-                {
-                    int delta=4*value-data[p-8]-data[p+8]-data[p-8*W]-data[p+8*W];
-                    value+=Math.Max(-14,Math.Min(14,delta/8));
-                }
-                rgb[3*i+c]=(byte)Limit(value);
-            }
+                rgb[3*i+c]=(byte)Limit((data[k+c]*255+opacity/2)/opacity);
         }
         // Bleed foreground colour into the invisible padding, preventing
         // JPEG chroma subsampling from drawing a black fringe on light fur.
@@ -547,8 +557,8 @@ class PackMotion
     }
 
     // Complete takes contain the approach, contact and release in chronological
-    // order. The 24 Hz original is motion-compensated at exact midpoints (48 Hz)
-    // before keying. Sample that timeline at 60 Hz, in premultiplied colour.
+    // order. Preserve native 60 Hz pounce frames. Older 48 Hz takes still
+    // need a final resample in premultiplied colour.
     static void Forward(string[] files,int breed,string action,bool wideBow,byte[] rest,Action<byte[]> add)
     {
         if(files.Length<96) throw new InvalidDataException("Incomplete take");
@@ -556,23 +566,27 @@ class PackMotion
         int cursor=0;
         var ball=action=="Ball"?new Yarn(files,breed):null;
         Func<int,byte[]> read=i=>{
-            var frame=Read(files[i],action,wideBow);
+            // The interpolator splits the Siamese face for a single tick.
+            // Hold the preceding real exposure until the next clean sample.
+            int source=ball!=null && files.Length==329 && Breeds[breed]=="Siamese" && i==56 ? 55 : i;
+            var frame=Read(files[source],action,wideBow);
             return ball==null?frame:ball.Correct(frame,i);
         };
         var a=read(0);
         var b=read(1);
         int intro=action=="Knock" || action=="Eat"?14:8;
         for(int i=1;i<intro;i++)add(Join(rest,a,(double)i/intro));
-        for(int tick=0;tick*4<last*5;tick++)
+        int step=ball!=null && files.Length==329 ? 5 : 4;
+        for(int tick=0;tick*step<last*5;tick++)
         {
-            int index=tick*4/5;
+            int index=tick*step/5;
             if(index>cursor)
             {
                 cursor=index;
                 a=b;
                 b=read(cursor+1);
             }
-            int sub=tick*4%5;
+            int sub=tick*step%5;
             add(sub==0?a:Join(a,b,sub*.2,false));
         }
         add(b);
@@ -595,26 +609,28 @@ class PackMotion
             writer.Write(0x31435444); // DTC1
             writer.Write(0);writer.Write(0);
             int written=0;
+            var filter=new MotionFilter(action,ReferenceFrame(Path.Combine(root,"Rest.png")),
+                frame=>WriteFrame(writer,frame));
             Action<byte[]> add=frame=>{
-                WriteFrame(writer,frame);
+                filter.Add(frame);
                 timeline.Add((ushort)++written);
             };
             if(action=="Blink" || action=="Pet" || action=="Nap" || action=="Wash")
             {
                 int last=action=="Blink"?55:action=="Pet"?131:action=="Wash"?158:files.Length-1;
-                for(int i=0;i<=last;i++)
+                for(int i=0;i<last;i++)
                 {
                     var frame=Read(files[i],action);
                     add(i<12?Join(rest,frame,(i+1)/13.0):frame);
                 }
                 int back=144;
-                if(action!="Nap")
+                var end=Read(files[last],action);
+                if(action=="Nap")add(end);
+                else
                 {
                     var before=Read(files[last-1],action);
-                    var end=Read(files[last],action);
-                    timeline.RemoveAt(timeline.Count-1);
                     for(int i=1;i<4;i++)add(Join(before,end,i/4.0));
-                    timeline.Add((ushort)(last+1));
+                    add(end);
                     back=timeline.Count-2;
                 }
                 // Repeat only the curl in reverse after two full breaths.
@@ -622,6 +638,7 @@ class PackMotion
             }
             else if(action=="Wand")PackWand(files,breed,rest,add);
             else Forward(files,breedIndex,action,action=="Stretch" && breed!="Ragdoll",rest,add);
+            filter.Finish();
             timeline.Add(0);
             foreach(ushort id in timeline)writer.Write(id);
             file.Position=4;
@@ -632,6 +649,12 @@ class PackMotion
 
     static void Main(string[] args)
     {
+        if(args.Length>0 && (args[0]=="--remaster-ball" || args[0]=="--remaster-actions"))
+        {
+            if(args.Length<3 || args.Length>4) throw new ArgumentException("PackMotion "+args[0]+" <old> <new> [breed]");
+            Remaster(args[1],args[2],args.Length>3?args[3]:null,args[0]=="--remaster-ball");
+            return;
+        }
         if(args.Length<2)throw new ArgumentException("PackMotion <shots> <output> [breed] [action]");
         Parallel.For(0,Breeds.Length,new ParallelOptions{MaxDegreeOfParallelism=3},i=>{
             if(args.Length>2 && args[2]!="*" && args[2]!=Breeds[i])return;

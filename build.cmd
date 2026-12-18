@@ -5,10 +5,11 @@ set "fx=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319"
 if not exist "%fx%\csc.exe" set "fx=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319"
 if /i "%~1"=="tools" (
   if not exist "build\tools\" mkdir "build\tools" || exit /b 1
-  for %%T in (VideoFrames RestingClip PackMotion) do (
+  for %%T in (VideoFrames RestingClip) do (
     "%fx%\csc.exe" /nologo /optimize+ /codepage:65001 /reference:System.Drawing.dll /out:build\tools\%%T.exe tools\%%T.cs
     if errorlevel 1 exit /b 1
   )
+  "%fx%\csc.exe" /nologo /optimize+ /codepage:65001 /reference:System.Drawing.dll /out:build\tools\PackMotion.exe tools\PackMotion.cs tools\RemasterMotion.cs || exit /b 1
   exit /b 0
 )
 set "target=/target:winexe /out:DayDayCat.exe"

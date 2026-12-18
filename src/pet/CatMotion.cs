@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -31,17 +32,24 @@ namespace DayDayCat
 
         BitmapSource Portrait(string breed) { return Seated(breed).Image; }
 
-        void Picture(CatFrame frame)
+        // Keep layout fixed even when a toy enters or leaves the crop.
+        // Draw only the current image so empty stage margins stay click-through.
+        sealed class CatSprite : FrameworkElement
         {
-            if (frame.Image == kitten.Source) return;
-            if (frame.Width != kitten.Width || frame.Height != kitten.Height)
+            public CatFrame Frame { get; private set; }
+
+            public void Show(CatFrame frame)
             {
-                kitten.Width = frame.Width;
-                kitten.Height = frame.Height;
+                if (Frame == frame) return;
+                Frame = frame;
+                InvalidateVisual();
             }
-            if (kitten.Margin.Left != frame.X || kitten.Margin.Top != frame.Y)
-                kitten.Margin = new System.Windows.Thickness(frame.X,frame.Y,0,0);
-            kitten.Source = frame.Image;
+
+            protected override void OnRender(DrawingContext drawing)
+            {
+                var f = Frame;
+                if (f != null) drawing.DrawImage(f.Image, new Rect(f.X, f.Y, f.Width, f.Height));
+            }
         }
 
         Task<CatFilm> Prepare(string name)
@@ -57,7 +65,7 @@ namespace DayDayCat
             if (breed == activeBreed) return;
             activeBreed = breed;
             cat.Title = "DayDayCat · " + BreedName(breed);
-            if (activity == Activity.Rest) Picture(Seated(breed));
+            if (activity == Activity.Rest) kitten.Show(Seated(breed));
             else LoadClip(playhead);
         }
 
@@ -113,7 +121,7 @@ namespace DayDayCat
             }
             if (generation != loadGeneration || cat == null) return;
             film = loaded;
-            Picture(film.At(start * 1000));
+            kitten.Show(film.At(start * 1000));
             previousRender = null;
             CompositionTarget.Rendering += RenderMotion;
             elapsed.Restart();
@@ -143,11 +151,7 @@ namespace DayDayCat
         void Animate(double seconds)
         {
             if (film == null) return;
-            if (seconds * 1000 < film.Duration)
-            {
-                var picture = film.At(seconds * 1000);
-                Picture(picture);
-            }
+            if (seconds * 1000 < film.Duration) kitten.Show(film.At(seconds * 1000));
             else if (queued != Activity.Rest) StartFilm(queued);
             else StopMotion();
         }
@@ -163,7 +167,7 @@ namespace DayDayCat
             elapsed.Reset();
             activity = queued = Activity.Rest;
             film = null;
-            Picture(Seated(activeBreed));
+            kitten.Show(Seated(activeBreed));
             bowl.IsEnabled = true;
         }
     }

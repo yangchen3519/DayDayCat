@@ -12,7 +12,7 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 从源码运行时，双击 `Start-DayDayCat.vbs`，首次运行会在项目目录生成 `DayDayCat.exe`。也可以运行 `build.cmd` 编译，之后双击 EXE。编译使用 Windows 自带的 .NET Framework 4.x C# 编译器和 WPF。程序运行所需的插画、猫和样式都嵌入 EXE。更新源码后请先退出组件，再运行 `build.cmd`。
 
-运行 `build.cmd lite` 可生成精简版 `build\lite\DayDayCat.exe`（约 34 MB），单独复制即可离线使用，内置三花猫的全部动作。其他猫的资源包位于 `build\packs\`。将需要的文件放到精简版 EXE 旁，重新打开设置即可选择。程序不会自动下载资源。缺少或损坏已选猫咪的资源包时，程序暂用三花猫并保留原选择。
+运行 `build.cmd lite` 可生成精简版 `build\lite\DayDayCat.exe`（约 33 MB），单独复制即可离线使用，内置三花猫的全部动作。其他猫的资源包位于 `build\packs\`。将需要的文件放到精简版 EXE 旁，重新打开设置即可选择。升级时请同步替换对应版本的资源包。程序不会自动下载资源。缺少或损坏已选猫咪的资源包时，程序暂用三花猫并保留原选择。
 
 | 猫咪 | 资源包 | 猫咪 | 资源包 |
 | --- | --- | --- | --- |
@@ -100,7 +100,13 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 每段动作都从同一品种的待机图开始并回到这张图。逗猫棒、敲碗、扑球、伸懒腰和吃饭都按视频中的时间顺序播放，包含起势、接触或伸展，以及收回动作。打盹复用蜷起的过程来起身。播放器按 60 fps 时间线预读，每批 12 帧。绘制短时中断时，下一次最多前进两帧，避免直接跳过接触动作。回到待机后停止刷新。编译和播放都无需联网。
 
-运行 `tests\check.cmd` 检查日程、模型请求、设置、旧版迁移、自启开关、提醒与投喂，并用 WPF 离屏渲染九种小猫。测试使用临时数据、模拟模型接口和模拟启动项。可传入已存在的输出目录导出设置页、日历、各动作帧和动画预览。
+播放时，猫和玩具在固定的 432 × 304 区域内绘制，逐帧裁切不会改变控件大小和位置。播放器直接显示解码后的动作帧。所有细节调整都在制作素材时完成，待机图保持原样。
+
+九个动作都以同一品种的待机图为参照。工具将待机图缩放到动作帧的显示尺寸，分别测量毛发内部的亮度差和透明轮廓的变化，减弱偏强的细节对比。处理逗猫棒时会保留单独绘制的细线和羽毛。
+
+九段扑球使用重新生成的 Wan 2.2 视频。先在 24 fps 绿幕原片上固定背景色，排除红色毛线球，按相邻帧的毛色校正曝光，再直接补到 60 fps。打包时沿局部运动方向取样，压低突出的轮廓和毛发对比度，不给模糊的动作帧追加锐化。起跳和落地会保留自然的运动模糊。
+
+运行 `tests\check.cmd` 检查日程、模型请求、设置、旧版迁移、自启开关、提醒与投喂，并用 WPF 离屏渲染九种小猫。测试将全部 81 段动作的毛发细节与对应的待机图比较，另外检查扑球的起势、收尾、5 帧周期波动和逗猫棒的连线。测试使用临时数据、模拟模型接口和模拟启动项。可传入已存在的输出目录导出设置页、日历、各动作帧和动画预览。
 
 运行 `build.cmd perf` 可以单独测量初始化、日程读写、日历视图构建和动画解码。测试生成 5,000 条模拟日程，其中 4,000 条标为已完成，另测 1,500 项重叠日程。它使用临时目录，不读取个人日程，也不调用模型。除首次初始化和首次构建外，耗时取预热后五批测试的中位数，内存列为每次操作分配的托管内存估算值。整段解码按最快速度执行，实际播放仍为 60 fps。
 
@@ -114,6 +120,24 @@ Windows 桌面日历。点击小猫展开日程，勾选当天完成的事项领
 
 在仓库根目录运行 `build.cmd tools` 将三个工具编译到 `build\tools\`。使用 `build\tools\PackMotion.exe <透明帧目录> assets\motion [品种] [动作]` 打包。每个序列从 `0000.png` 开始连续编号，目录名见 `PackMotion.Folder`。
 
-五项基础动作使用 `Full/<品种>-<动作>` 下的 48 fps 透明帧。先在 24 fps 原片的相邻帧之间各补一帧，再抠图并按 60 fps 时间线取样。扑球时，工具从同一镜头中提取接触前、放爪后的毛线球，修正进场和自由滚动轨迹，保留猫爪接触期间的画面。更换母版时应重新核对 `Yarn` 的取样时间和分离位置。其余四项动作使用 60 fps 透明帧。
+如需从旧素材处理其余八个动作，将原版 `Rest.png` 和重制前的 `.motion` 文件按品种放在旧素材目录下。命令末尾可加品种名，只处理一种猫。
+
+```bat
+build\tools\PackMotion.exe --remaster-actions build\original-motion build\remastered
+```
+
+工具保留原始帧索引、倒放顺序和时长，只创建新文件。`--remaster-ball` 仅供处理旧版扑球文件，生成当前扑球需要新视频。仓库中的动作均已处理，重复编码会损失细节。
+
+新版扑球的绿幕母版为 768 × 576、24 fps、137 帧。以三花为例，在项目根目录用 FFmpeg 和已编译的工具生成 329 张透明帧，再由打包器加入待机过渡。更换镜头时请重新核对 `Yarn` 的来球、松爪和地面分离位置，以及虎皮和暹罗的特定帧修正。
+
+```bat
+ffmpeg -i Calico.mp4 -pix_fmt bgra -f rawvideo build\input.bgra
+build\tools\VideoFrames.exe --steady-pounce build\input.bgra build\steady.bgra
+ffmpeg -f rawvideo -pixel_format bgra -video_size 768x576 -framerate 24 -i build\steady.bgra -vf "crop=652:576:116:0,format=yuv444p,minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:me=epzs:mb_size=8:search_param=18:vsbmc=1:scd=none" -frames:v 329 -pix_fmt bgra -f rawvideo build\motion.bgra
+build\tools\VideoFrames.exe build\motion.bgra 652 576 build\shots\Full\Calico-Ball 60
+build\tools\PackMotion.exe build\shots build\remastered Calico Ball
+```
+
+逗猫棒、吃饭、敲碗和伸懒腰使用 `Full/<品种>-<动作>` 下的 48 fps 透明帧。其余四项动作使用 60 fps 透明帧。
 
 打包工具按画面中心和脚底位置对齐，裁去透明边距，将 JPEG 颜色、无损压缩的透明度和帧索引写入 `.motion`。重新制作动作需要本地母版，仓库不分发原始视频或云端生成环境。使用已有的动作资源时，运行 `build.cmd` 即可更新根目录的 `DayDayCat.exe`。

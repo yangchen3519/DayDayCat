@@ -16,7 +16,7 @@ namespace DayDayCat
     public partial class Widget
     {
         Window cat;
-        Image kitten;
+        CatSprite kitten;
         Button bowl;
         readonly DispatcherTimer idleTimer = new DispatcherTimer();
         readonly DispatcherTimer taskbarTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -63,8 +63,8 @@ namespace DayDayCat
             cat.Loaded += delegate { KeepCatVisible(); };
             taskbarTimer.Tick += CheckTaskbar;
             SystemParameters.StaticPropertyChanged += WorkAreaChanged;
-            kitten = new Image {
-                Width = 142, Height = 126, Cursor = Cursors.Hand,
+            kitten = new CatSprite {
+                Width = cat.Width, Height = 304, Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
                 SnapsToDevicePixels = true, UseLayoutRounding = true,
                 ToolTip = CatHint
